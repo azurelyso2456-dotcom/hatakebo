@@ -2178,8 +2178,8 @@ function plannedRidges(farm, ori, width, count, lengthM, pathCm, edgeCm) {
   return Array.from({length:count},function(_,i){var p=start+i*(width+gap);return {orientation:ori,gx:ori==="H"?length/2:p,gy:ori==="H"?p:length/2,gl:requested,ridgeW:width};});
 }
 
-// Layout suggestions only edit the existing draft. Walking analysis is read-only.
-const BED_TOOLS = {suggestions:true, paths:true};
+// Only suggestions use the access checks. Manual drafts remain unrestricted.
+const BED_TOOLS = {suggestions:true};
 const BULK_WIDTHS = [30,60,90,120];
 const BULK_PATHS = [30,40,60,80];
 const BULK_LIMIT = 15;
@@ -2233,10 +2233,6 @@ const BED_TEXT = {
   "noCrop": "この間隔では株を置けません。面積で比較できます。",
   "delta": "現在の設定との差",
   "unchanged": "変化なし",
-  "walk": "通り道を確認",
-  "returnEdit": "畑の編集に戻る",
-  "assumed": "入口は下辺全体と仮定",
-  "changeGate": "入口・通路幅を変える",
   "edge": "入口がある辺",
   "N": "上",
   "S": "下",
@@ -2244,20 +2240,8 @@ const BED_TEXT = {
   "E": "右",
   "fromLeft": "左端から",
   "fromTop": "上端から",
-  "span": "入口の幅",
-  "whole": "辺全体を使う",
-  "outside": "入口が辺を越えています。",
-  "gate": "入口",
-  "pass": "通れる範囲",
-  "work": "作業できる畝",
-  "hard": "届きにくい部分",
-  "free": "通れない空き地",
-  "details": "畝ごとの内訳",
-  "closed": "この入口からは指定幅で入れません。入口の位置と幅を確認してください。",
   "failed": "この図では確認できません。畑の配置は変わっていません。",
   "loading": "通れる範囲を調べています…",
-  "method": "指定幅の正方形が通り、畝の縁から手が届く範囲を平面図で試算します。外周の外側、傾斜、葉の張り出し、道具の旋回は含みません。実際の幅もお確かめください。",
-  "fractional": "畝の位置や大きさに1cm未満の端数があるため、通り道を正確に計算できません。今の配置はそのまま使えます。",
   "individual": "畝ごとに調整",
   "editOne": "調整する畝",
   "length": "長さ",
@@ -2381,9 +2365,29 @@ const BedPlanner=(()=>{
     return {frontier,cards}
   }
   
+  // Rectangular suggestions have parallel, ordered rows. The clear headlands
+  // connect every longitudinal aisle to every entrance edge. Check that
+  // geometry directly instead of allocating a centimetre grid for each row.
+  function workableRows({width,height,minPath,reach},{axis,p,beds}){
+    if(!beds.length||p<minPath)return false;
+    const vertical=axis==='V';
+    const along=vertical?height:width, across=vertical?width:height;
+    let previousEnd=0;
+    for(const r of beds){
+      const offset=vertical?r.x:r.y, start=vertical?r.y:r.x;
+      const breadth=vertical?r.w:r.h, length=vertical?r.h:r.w;
+      if(offset-previousEnd<p||start<p||along-start-length<p)return false;
+      if(breadth>2*reach)return false;
+      previousEnd=offset+breadth;
+    }
+    return across-previousEnd>=p;
+  }
   function compare(farm,criteria,baseline){
     const input={...plotSize(farm),...criteria};
-    const accept=v=>!!proposalDraft(farm,{...v,beds:boxes(input,v)});
+    const accept=v=>{
+      const candidate={...v,beds:boxes(input,v)};
+      return !!proposalDraft(farm,candidate)&&workableRows(input,candidate);
+    };
     const base={...baseline,q:baseline.area};
     const c=input.crop;
     if(c){
@@ -2396,7 +2400,7 @@ const BedPlanner=(()=>{
     const empty=cards.length?'same':c&&plan({...input,crop:null},accept).cards.length?'noCrop':'none';
     return {base,choices,empty};
   }
-  return {compare,plan,fit,enumerate};
+  return {compare,plan,fit,enumerate,workableRows};
 })();
 
 function BedToolStyle(){
@@ -2418,11 +2422,10 @@ dialog.bed-tool{
 }
 .bed-tool::backdrop{background:#16291f75}
 dialog.bt-small{width:min(550px,calc((100vw - 20px) / var(--ui-scale,1)))}
-dialog.bt-paths{width:min(936px,calc((100vw - 20px) / var(--ui-scale,1)))}
 .bed-tool *,.bt-custom *,.bt-launch *{box-sizing:border-box;min-width:0}
 .bed-tool h2,.bed-tool p{margin:0}
 .bed-tool h2:focus{outline:none}
-.bed-tool small,.bt-launch small,.bt-method,.bt-hint,.bt-crop,.bt-breakdown{
+.bed-tool small,.bt-launch small,.bt-hint,.bt-crop,.bt-breakdown{
   color:var(--muted);font-size:14px;line-height:1.65;font-weight:500
 }
 .bed-tool [role=alert],.ridge-batch .bt-alert{color:${C.red};margin:10px 0}
@@ -2438,7 +2441,7 @@ dialog.bt-paths{width:min(936px,calc((100vw - 20px) / var(--ui-scale,1)))}
   width:100%;min-height:48px;margin:0;font-weight:700
 }
 .bed-tool .bt-main:active,.ridge-batch .bt-launch:active{transform:translate(1px,2px);box-shadow:none!important}
-.bt-row,.bt-values,.bt-meta,.bt-metric,.bt-reached,.bt-spec,.bt-custom-total,.bt-crop,.bt-applied{
+.bt-row,.bt-values,.bt-meta,.bt-metric,.bt-spec,.bt-custom-total,.bt-crop,.bt-applied{
  display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;justify-content:space-between
 }
 .bt-heading{border-bottom:3px double var(--control);padding:clamp(14px,2vw,22px) 0 15px;flex-wrap:nowrap}
@@ -2473,7 +2476,7 @@ dialog.bt-paths{width:min(936px,calc((100vw - 20px) / var(--ui-scale,1)))}
 .bt-plan-title{display:flex;align-items:center;justify-content:space-between;gap:6px;line-height:1.4;min-height:52px;font-size:17px;letter-spacing:.015em;padding:10px 0}
 .bt-plan-title i{flex:none;display:grid;place-items:center;width:21px;height:21px;border:1.4px solid var(--control);border-radius:50%;font:700 15px/1 system-ui}
 .bt-option[aria-pressed=true] .bt-plan-title i{background:var(--leaf);color:white;border-color:var(--leaf)}
-.bt-diagram,.bt-map{display:grid;place-items:center;background-color:#efeee5;background-image:var(--ledger-grid);background-size:13px 13px;background-position:center;border:1px solid #d5d6c8}
+.bt-diagram{display:grid;place-items:center;background-color:#efeee5;background-image:var(--ledger-grid);background-size:13px 13px;background-position:center;border:1px solid #d5d6c8}
 .bt-diagram{padding:11px 8px;align-self:center}
 .bt-diagram svg{width:100%;height:clamp(106px,12.4vw,143px);display:block}
 .bt-stats{display:flex;flex-direction:column;justify-content:center;padding:10px 0 8px;gap:4px}
@@ -2497,25 +2500,6 @@ dialog.bt-paths{width:min(936px,calc((100vw - 20px) / var(--ui-scale,1)))}
  .bed-tool button.bt-option:hover,.ridge-batch .bt-launch:hover,.bed-tool .bt-change:hover,.bed-tool .bt-close:hover,.bed-tool .bt-toggle button:hover{background:#e7eedf;border-color:var(--leaf)}
  .bed-tool button.bt-main:hover{background:#18382d}
 }
-.bt-walk-body{display:grid;grid-template-columns:minmax(0,1.26fr) minmax(0,1fr);gap:14px 24px;align-items:start}
-.bt-map{padding:14px}
-.bt-map canvas{display:block;width:100%;max-height:36dvh;height:auto;object-fit:contain}
-.bt-legend{grid-row:2;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px;font-size:14px;line-height:1.45}
-.bt-legend span{display:flex;gap:7px;align-items:center}
-.bt-legend i{display:inline-block;width:18px;height:14px;flex:none;border:1px solid #788071}
-.bt-result{grid-column:2;grid-row:1/3}
-.bt-result .bt-delta{border:1px solid var(--fine);background:var(--warm);padding:16px 18px}
-.bt-reached{align-items:baseline}
-.bt-reached strong{font-size:30px;font-weight:600;line-height:1.2}
-.bt-line{height:9px;margin:11px 0 9px;background:#ebd8c9}
-.bt-line i{display:block;background:var(--leaf);height:100%}
-.bt-coverage{font-size:18px;padding-bottom:12px}
-.bt-result .bt-metric,.bt-result details{border-top:1px solid var(--hairline)}
-.bt-result .bt-metric{padding:10px 0;font-size:15px}
-.bt-result summary{padding:11px 0 0;min-height:44px;font-weight:600}
-.bt-result details .bt-metric:last-child{padding-bottom:0}
-.bed-tool p.bt-method{margin:18px 0 14px;border-top:1px solid var(--fine);padding-top:12px}
-.bt-paths>.bt-main{max-width:360px;display:block;margin-left:auto!important}
 .bt-small .bt-heading{margin-bottom:17px}
 .bt-small .bt-heading h2{font-size:21px}
 .bt-small .bt-heading svg{display:none}
@@ -2595,15 +2579,6 @@ dialog.bt-paths{width:min(936px,calc((100vw - 20px) / var(--ui-scale,1)))}
  .bt-selection .bt-delta{gap:2px 14px}
  .bt-selection .bt-delta strong{font-size:16px}
  .bt-selection .bt-delta>b{flex-basis:100%;margin-bottom:4px}
- .bt-walk-body{display:flex;flex-direction:column;gap:14px}
- .bt-walk-body>*{width:100%}
- .bt-map{padding:10px}
- .bt-legend{gap:8px 14px}
- .bt-result .bt-delta{padding:12px 14px}
- .bt-result .bt-coverage{font-size:16px}
- .bt-result .bt-reached strong{font-size:24px}
- .bt-legend i{width:16px;height:13px}
- .bt-paths>.bt-main{max-width:none}
 }
 @container (max-width:480px){
  .bt-meta{margin:6px 0 0;line-height:1.5;gap:6px 0}
@@ -2622,7 +2597,6 @@ dialog.bt-paths{width:min(936px,calc((100vw - 20px) / var(--ui-scale,1)))}
  .bt-selection .bt-delta{margin-bottom:9px}
  .bt-criteria{padding:12px 0}
  .bt-hint{margin:12px 0}
- .bt-legend{display:grid;grid-template-columns:1fr 1fr}
 }
 @container (max-width:340px){
  .bed-tool .bt-choices .bt-option{column-gap:9px;padding-inline:10px}
@@ -2633,7 +2607,6 @@ dialog.bt-paths{width:min(936px,calc((100vw - 20px) / var(--ui-scale,1)))}
 @container (max-width:298px){
  .bt-actions,.bt-toggle,.bt-fields{display:flex;flex-direction:column}
  .bed-tool .bt-actions button{width:100%}
- .bt-legend{grid-template-columns:1fr}
  .bt-heading svg{display:none}
 }
 @container (max-width:254px){
@@ -2651,9 +2624,6 @@ dialog.bt-paths{width:min(936px,calc((100vw - 20px) / var(--ui-scale,1)))}
 @media(max-width:380px){.bt-launch i{display:none}.ridge-batch .bt-launch{grid-template-columns:minmax(0,1fr) auto}}
 @media print{.bed-tool,.bt-launch,.bt-undo{display:none!important}}
 
-.bt-canvas{position:relative;width:100%}
-.bt-canvas svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.bt-order{display:inline-grid;place-items:center;width:1.55em;height:1.55em;border:1px solid currentColor;border-radius:50%;font-style:normal;font-size:14px;font-weight:700;margin-right:8px;background:#fffdf4}
 `}</style>;
 }
 function unusedBoxes(farm){
@@ -2766,7 +2736,7 @@ function useShapePlans(farm,criteria,baseline){
 }
 
 // Cut out excluded cells, leaving the same paper grid as the margins.
-function PlotPaper({farm,outlineOnly=false}){
+function PlotPaper({farm}){
   const {fill,edge}=useMemo(()=>{
     const {width,height}=plotSize(farm);
     let fill='M0 0h'+width+'v'+height+'H0Z';
@@ -2786,14 +2756,14 @@ function PlotPaper({farm,outlineOnly=false}){
     return {fill,edge};
   },[farm]);
   return <>
-    {!outlineOnly&&<path d={fill} fill="#e9dcc7" fillRule="evenodd"/>}
-    <path d={edge} fill="none" stroke={outlineOnly?'#7c846f':'#998567'} strokeWidth="1.25" strokeLinecap="square" vectorEffect="non-scaling-stroke"/>
+    <path d={fill} fill="#e9dcc7" fillRule="evenodd"/>
+    <path d={edge} fill="none" stroke="#998567" strokeWidth="1.25" strokeLinecap="square" vectorEffect="non-scaling-stroke"/>
   </>;
 }
-function BedNumber({box,size,index,selected,compact}){
+function BedNumber({box,size,index,selected}){
   const {x,y,w,h}=box;
   const face=selected?'#244739':'#fffdf4';
-  const radius=Math.min(w*.39,h*.39,Math.max(size.width,size.height)*(compact ? .035 : .057));
+  const radius=Math.min(w*.39,h*.39,Math.max(size.width,size.height)*.057);
   return <g transform={'translate('+(x+w/2)+' '+(y+h/2)+')'} aria-hidden="true">
     <circle r={radius} fill={face} stroke="#244739" strokeWidth="1" vectorEffect="non-scaling-stroke"/>
     <text y={radius*.38} textAnchor="middle" fontSize={radius*(index<9?1.23:index<99?1:.74)} fontWeight="bold" fill={selected?'#fffdf4':'#244739'}>{index+1}</text>
@@ -2839,44 +2809,37 @@ function BedPanel({title,onBack,children,farm,year,size,kind='small'}){
   </dialog>;
 }
 const bedRanges={minPath:[30,100],reach:[20,70],spacing:[1,1500],row:[1,1500],side:[1,750],end:[1,750]};
-function BedConditions({irregular,mode,settings,size,onSave,onBack}){
+function BedConditions({irregular,mode,settings,onSave,onBack}){
   const t=BED_TEXT;
   const [values,setValues]=useState(settings);
   const [invalid,setInvalid]=useState({});
-  const gate=mode==='gate',crop=mode==='crop';
-  const horizontal='NS'.includes(values.edge);
-  const limit=horizontal?size.width:size.height;
-  const ranges=gate?{offset:[0,limit-1],span:[1,limit],...bedRanges}:bedRanges;
-  const keys=crop?['spacing','row','side','end']:gate?['offset','span','minPath','reach']:['minPath','reach'];
+  const crop=mode==='crop';
+  const keys=crop?['spacing','row','side','end']:['minPath','reach'];
   function change(update){setValues({...values,...update});setInvalid({});}
   function submit(e){
     e.preventDefault();
     const result={},bad={};
     for(const k of keys){
       const s=String(values[k]??'').trim().replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248));
-      const [min,max]=ranges[k];
+      const [min,max]=bedRanges[k];
       if(!/^\d+$/.test(s)||+s<min||+s>max)bad[k]=t.range+' '+min+' cm';
       result[k]=Number(s);
     }
-    if(gate&&!Object.keys(bad).length&&result.offset+result.span>limit)bad.span=t.outside;
     if(Object.keys(bad).length){
       setInvalid(bad);e.currentTarget.elements.namedItem(Object.keys(bad)[0]).focus();return;
     }
-    if(gate)result.edge=values.edge;
-    else if(!crop){result.axis=values.axis;if(irregular)result.edge=values.edge;}
+    if(!crop){result.axis=values.axis;if(irregular)result.edge=values.edge;}
     onSave(result);
   }
-  const field=gate?'edge':'axis';
-  return <BedPanel title={crop?t.cropMode:gate?t.changeGate:t.conditions} onBack={onBack}>
+  return <BedPanel title={crop?t.cropMode:t.conditions} onBack={onBack}>
     <form onSubmit={submit}>
       {crop?<><p>{t.seed}</p><button type="button" onClick={()=>change({spacing:50,row:60,side:20,end:20})}>{t.example}</button></>:
-      <label>{t[field]}<select value={values[field]} onChange={e=>change({[field]:e.target.value})}>
-        {(gate?['S','N','W','E']:['auto','V','H']).map(k=><option key={k} value={k}>{t[k]}</option>)}
+      <label>{t.axis}<select value={values.axis} onChange={e=>change({axis:e.target.value})}>
+        {['auto','V','H'].map(k=><option key={k} value={k}>{t[k]}</option>)}
       </select></label>}
       {irregular&&!crop&&<label>{t.edge}<select value={values.edge} onChange={e=>change({edge:e.target.value})}>{["S","N","W","E"].map(k=><option key={k} value={k}>{t[k]}</option>)}</select></label>}
-      {gate&&<div className="bt-row"><span>{t[values.edge]} · {limit} cm</span><button type="button" onClick={()=>change({offset:0,span:limit})}>{t.whole}</button></div>}
       <div className="bt-fields">{keys.map(k=><label key={k}>
-        <span>{k==='offset'?horizontal?t.fromLeft:t.fromTop:k==='minPath'?t.path:t[k]}</span><small>{ranges[k].join('–')} cm</small>
+        <span>{k==='minPath'?t.path:t[k]}</span><small>{bedRanges[k].join('–')} cm</small>
         <input name={k} inputMode="numeric" value={values[k]??''} onChange={e=>change({[k]:e.target.value})} aria-invalid={!!invalid[k]}/>
         {invalid[k]&&<small role="alert">{invalid[k]}</small>}
       </label>)}</div>
@@ -2985,121 +2948,11 @@ function CompareBeds({farm,year,baseline,onBack,onApply,isCurrent}){
       </div>
     </div>
 
-    {mode&&<BedConditions irregular={irregular} mode={mode} size={size} settings={mode==='crop'?cropDraft:criteria} onBack={()=>setMode(null)}
+    {mode&&<BedConditions irregular={irregular} mode={mode} settings={mode==='crop'?cropDraft:criteria} onBack={()=>setMode(null)}
       onSave={values=>{if(mode==='crop'){setCropDraft(values);update({crop:values});}else update(values);}}/>}
   </BedPanel>;
 }
 
-const pathPalette={gate:'#164433',pass:'#bed9ae',work:'#cda77d',hard:'#ffdfbc',free:'#d2d2c6'};
-function PathMap({farm,plot,settings,result,labelled}){
-  const ref=useRef(null);
-  const {width,height,beds,blocked}=plot;
-  const {edge,offset,span}=settings;
-  React.useLayoutEffect(()=>{
-    const ctx=ref.current.getContext('2d');
-    ctx.fillStyle=pathPalette.free;
-    ctx.fillRect(0,0,width,height);
-    if(result?.entered){
-      const pixels=ctx.createImageData(width,height);
-      const colors=['free','pass','work','hard'].map(key=>pathPalette[key].slice(1).match(/../g).map(hex=>parseInt(hex,16)));
-      const stripe=[148,72,37],data=pixels.data;
-      for(let k=0;k<result.work.length;k++){
-        const value=result.work[k];
-        const color=value===3&&(k%width+Math.floor(k/width))%10<3?stripe:colors[value];
-        data[4*k]=color[0];data[4*k+1]=color[1];data[4*k+2]=color[2];data[4*k+3]=255;
-      }
-      ctx.putImageData(pixels,0,0);
-    }
-
-    ctx.strokeStyle='#805b3c';
-    ctx.lineWidth=Math.max(1,width/500);
-    ctx.fillStyle=pathPalette.work;
-    for(const r of beds){
-      if(!result?.entered)ctx.fillRect(r.x,r.y,r.w,r.h);
-      ctx.strokeRect(r.x,r.y,r.w,r.h);
-    }
-    const line=Math.max(4,width/65);
-    ctx.fillStyle=pathPalette.gate;
-    if('NS'.includes(edge))ctx.fillRect(offset,edge==='N'?0:height-line,span,line);
-    else ctx.fillRect(edge==='W'?0:width-line,offset,line,span);
-    for(const r of blocked)ctx.clearRect(r.x,r.y,r.w,r.h);
-  },[plot,settings,result]);
-  return <div className="bt-canvas">
-    <canvas aria-label={BED_TEXT.walk} ref={ref} width={width} height={height}/>
-    <svg aria-hidden="true" viewBox={'0 0 '+width+' '+height}>
-      <PlotPaper farm={farm} outlineOnly/>
-      {labelled&&result?.entered&&beds.map((box,i)=><BedNumber key={i} box={box} size={plot} index={i} compact/>)}
-    </svg>
-  </div>;
-}
-function PathCheck({farm,beds,year,onBack}){
-  const [expanded,setExpanded]=useState(false);
-  const t=BED_TEXT;
-  const [plot]=useState(()=>{
-    const blocked=[],cell=farm.cellCm||100;
-    farm.grid.forEach((row,y)=>row.forEach((active,x)=>{
-      if(!active)blocked.push({x:x*cell,y:y*cell,w:cell,h:cell});
-    }));
-    return {...plotSize(farm),blocked,beds:Object.values(beds).map(b=>bedBox(b,cell))};
-  });
-  const [settings,setSettings]=useState({edge:'S',offset:0,span:plot.width,minPath:40,reach:50,assumed:true});
-  const [editing,setEditing]=useState(false);
-  const [result,setResult]=useState(null);
-  const {edge,offset,span,minPath,reach}=settings;
-  useEffect(()=>{
-    let worker,cancelled=false;
-    if(plot.beds.some(b=>!Object.values(b).every(Number.isInteger))){
-      setResult({failed:true,fractional:true});
-      return;
-    }
-    function finish(data){
-      if(!cancelled)setResult(data);
-      worker?.terminate();
-    }
-    try{
-      worker=new Worker('./bed-access.js');
-      worker.onmessage=e=>finish(e.data);
-      worker.onerror=()=>finish({failed:true});
-      worker.postMessage({...plot,entry:{edge,start:offset,end:offset+span},minPath,reach,detail:true});
-    }catch(e){finish({failed:true});}
-    return ()=>{cancelled=true;worker?.terminate();};
-  },[settings,plot]);
-  const total=result?.results?.reduce((a,b)=>a+b.area,0);
-  const reached=result?.results?.reduce((a,b)=>a+b.reached,0);
-  const from='NS'.includes(edge)?t.fromLeft:t.fromTop;
-  return <BedPanel kind="paths" title={t.walk} farm={farm} year={year} size={plot} onBack={onBack}>
-    <div className="bt-row bt-criteria">
-      <div className="bt-values">
-        <span>{settings.assumed?t.assumed:t.gate+' · '+t[edge]+' · '+from+' '+offset+'–'+(offset+span)+' cm'}</span>
-        <span>{t.path} <b>{minPath} cm</b></span><span>{t.reach} <b>{reach} cm</b></span>
-      </div>
-      <button type="button" className="bt-change" onClick={()=>setEditing(true)}>{t.changeGate}</button>
-    </div>
-    <div className="bt-walk-body">
-      <div className="bt-map">
-        <PathMap farm={farm} plot={plot} settings={settings} result={result} labelled={expanded}/>
-      </div>
-      <div className="bt-legend">{Object.entries(pathPalette).filter(([k])=>result?.entered||k==='gate').map(([k,color])=>
-        <span key={k}><i aria-hidden="true" style={{background:k==='hard'?'repeating-linear-gradient(135deg,#ffdfbc 0 4px,#944825 4px 6px)':color}}/>{t[k]}</span>)}</div>
-      <div className="bt-result" role="status">
-        {!result?<p>{t.loading}</p>:result.failed?<p role="alert">{result.fractional?t.fractional:t.failed}</p>:!result.entered?<p>{t.closed}</p>:
-          <div className="bt-delta">
-            <div className="bt-reached"><b>{t.work}</b><strong>{bedNumber(100*reached/total,1)}%</strong></div>
-            <div className="bt-line" aria-hidden="true"><i style={{width:(100*reached/total)+'%'}}/></div>
-            <div className="bt-coverage">{bedArea(reached)} / {bedArea(total)}</div>
-            <div className="bt-metric"><span>{t.hard}</span><b>{bedArea(total-reached)}</b></div>
-            <details onToggle={e=>setExpanded(e.currentTarget.open)}><summary>{t.details}</summary>{Object.values(beds).map((b,i)=>
-              <div key={b.id} className="bt-metric"><span><i className="bt-order" aria-hidden="true">{i+1}</i>{b.name}</span><span>{bedArea(result.results[i].reached)} / {bedArea(result.results[i].area)}</span></div>)}</details>
-          </div>}
-      </div>
-    </div>
-    <p className="bt-method">{t.method}</p>
-    <button className="bt-main" type="button" onClick={onBack}>{t.returnEdit}</button>
-
-    {editing&&<BedConditions mode="gate" settings={settings} size={plot} onBack={()=>setEditing(false)}
-      onSave={next=>{setEditing(false);setResult(null);setSettings(next);}}/>}
-  </BedPanel>;
-}
 
 function RidgePicker({ recordRevision,eligible,farm, farmRidges, year, pickerOri, setPickerOri, pickerA, setPickerA, pickerStart, setPickerStart, pickerEnd, setPickerEnd, onConfirm, onCancel, isInvalid, pickerVid, setPickerVid, pickerRidgeW, setPickerRidgeW, onBulkConfirm }) {
   const [batchCount,setBatchCount]=useState(1);
@@ -3567,7 +3420,7 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
   const [editMode,setEditMode]=useState(false);
   const [workDraft,setWorkDraft]=useState(null);
   const [historyView,setHistoryView]=useState("records");
-    useEffect(function(){setShowRidgePicker(false);setShowPaths(false);setEditMode(false);setSelRid(null);setWorkDraft(null);setS1(null);setHov(null);setMapZoom(1);setToast(null);clearTimeout(toastTimer.current);},[fid,year]);
+    useEffect(function(){setShowRidgePicker(false);setEditMode(false);setSelRid(null);setWorkDraft(null);setS1(null);setHov(null);setMapZoom(1);setToast(null);clearTimeout(toastTimer.current);},[fid,year]);
   useEffect(()=>setHistoryView("records"),[fid]);
   const [editFarm,setEditFarm]=useState(false);
   const [editBed,setEditBed]=useState(false);
@@ -3589,7 +3442,6 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
   }
   const [sharedMonth, setSharedMonth] = useState(null);
   const [sharedDay,   setSharedDay]   = useState(null);
-  const [showPaths,setShowPaths]=useState(false);
   const [showRidgePicker, setShowRidgePicker] = useState(false);
   const [lastAddedRid, setLastAddedRid]     = useState(null); /* 新規追加畝のガイド用 */
   const [pickerVid,   setPickerVid]         = useState(null); /* 畝ピッカーで先行選択した野菜 */
@@ -4271,7 +4123,7 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
           {toast.extra&&<button onClick={()=>{var fn=toast.extra.fn;setToast(null);clearTimeout(toastTimer.current);fn();}}>{toast.extra.label}</button>}
         </div>}
         <div className="journal-toolbar">
-          {mainTab==="map"&&editMode?<><button className="journal-primary" onClick={openRidgePicker}>＋ 畝を作る</button><button onClick={()=>setEditFarm(true)}>畑の形・目印</button>{BED_TOOLS.paths&&ridgeCount>0&&!showRidgePicker&&!editBed&&!selRid&&<button type="button" className="bt-walk" onClick={()=>setShowPaths(true)}>{BED_TEXT.walk}</button>}<button onClick={()=>{setEditMode(false);setS1(null);setHov(null);}}>編集を終える</button></>:<>
+          {mainTab==="map"&&editMode?<><button className="journal-primary" onClick={openRidgePicker}>＋ 畝を作る</button><button onClick={()=>setEditFarm(true)}>畑の形・目印</button><button onClick={()=>{setEditMode(false);setS1(null);setHov(null);}}>編集を終える</button></>:<>
           {mainTab==="map"&&ridgeCount===0&&<button className="journal-primary" onClick={openRidgePicker}>＋ 畝を作る</button>}
           <button className={mainTab==="map"&&ridgeCount===0?"":"journal-primary"} onClick={()=>openWork(null)}>＋ 作業を記録</button>
           {mainTab==="map"&&<button onClick={()=>{closeSheet();setEditMode(true);}}>畑を編集</button>}
@@ -4288,7 +4140,6 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
       {showGuide && <WelcomeGuide onClose={closeGuide} isTouchDevice={isTouchDevice}/>}
 
       <BedToolStyle/>
-      {showPaths&&editMode&&ridgeCount>0&&<PathCheck key={fid+":"+year} farm={farm} beds={farmRidges} year={year} onBack={()=>setShowPaths(false)}/>}
       {showRidgePicker && farm && (
         <RidgePicker key={fid+":"+year} recordRevision={recordRevision} eligible={!s1&&!editBed&&!editFarm&&!Object.values(ridges[fid]||{}).some(r=>r.addedFrom>year)}
           farm={farm} farmRidges={farmRidges} year={year}

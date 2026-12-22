@@ -160,8 +160,7 @@ function irregularPlans(input){
 self.onmessage = function(event){
   try {
     if(event.data.type==="irregular"){self.postMessage({cards:irregularPlans(event.data)});return;}
-    const result=assess(event.data);
-    self.postMessage(result,[result.work.buffer]);
+    self.postMessage({failed:true});
   } catch(error) {
     self.postMessage({failed:true});
   }
