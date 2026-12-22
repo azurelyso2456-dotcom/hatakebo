@@ -891,11 +891,12 @@ function HistoryEntry({entry:e,onEdit,onRemove}){
     </div>
   </details>;
 }
-function HistoryBed({group:g,small,onEdit,onRemove}){
+function HistoryBed({index,bed,onLand,group:g,small,onEdit,onRemove}){
   const [expanded,setExpanded]=useState(false),t=HISTORY_LABELS,visible=expanded?g.entries:g.entries.slice(0,12);
   return <section className="history-bed" data-bed={g.key}>
-    <h2>{g.number&&<span className="history-bed-number">{String(g.number).padStart(2,'0')}</span>}{g.name}{g.former&&<small>{t.former}</small>}<small>{visible.length<g.entries.length?visible.length+" / ":""}{g.entries.length} {t.entries}</small></h2>
-    {g.entries.length?<><HistoryCalendar entries={visible} small={small}/>{visible.some(e=>!e.month)&&<p className="history-help">{t.unknown}</p>}{visible.map(e=><HistoryEntry key={e.source+':'+e.id} entry={e} onEdit={onEdit} onRemove={onRemove}/>)}{g.entries.length>12&&<button className="history-more" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?t.less:t.more} {!expanded&&'('+ (g.entries.length-12)+')'}</button>}</>:<p>{t.emptyBed}</p>}
+    <h2>{g.number&&g.name!==g.number+"番畝"&&!new RegExp("^(?:0*"+g.number+")(?:$|[^0-9])").test(g.name)&&<span className="history-bed-number">{String(g.number).padStart(2,'0')}</span>}{g.name}{g.former&&<small>{t.former}</small>}<small>{landYear(index.year)}　{visible.length<g.entries.length?visible.length+" / ":""}{g.entries.length} {t.entries}</small></h2>
+    <PreviousHere index={index} bed={bed} open={onLand}/>
+    {g.entries.length?<><HistoryCalendar entries={visible} small={small}/>{visible.some(e=>!e.month)&&<p className="history-help">{t.unknown}</p>}{visible.map(e=><HistoryEntry key={e.source+':'+e.id} entry={e} onEdit={onEdit} onRemove={onRemove}/>)}{g.entries.length>12&&<button className="history-more" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?t.less:t.more} {!expanded&&'('+ (g.entries.length-12)+')'}</button>}</>:<p className="history-help">{LAND_TEXT.blankYear.replace("{y}",index.year)}</p>}
   </section>;
 }
 function HistoryLayout({snap,farm,onPrint,onRemove}){
@@ -910,15 +911,15 @@ function HistoryLayout({snap,farm,onPrint,onRemove}){
     {confirming&&<div className="history-confirm" role="alert"><p>{t.deleteLayout}</p><div className="history-actions"><button autoFocus onClick={()=>setConfirming(false)}>{t.cancel}</button><button className="history-danger" onClick={()=>onRemove(snap.id)}>{t.remove}</button></div></div>}
   </details>;
 }
-function HistoryView({onLand,allBeds,entries,year,view,onView,snapshots,farm,small,onEdit,onRemove,onPrint,onRemoveSnapshot}){
+function HistoryView({land,active,onLand,allBeds,entries,year,view,onView,snapshots,farm,small,onEdit,onRemove,onPrint,onRemoveSnapshot}){
   const t=HISTORY_LABELS,groups=historyGroups(allBeds,entries,year),saved=snapshots.filter(s=>Number(s.year)===Number(year));
   return <div className={'history-view'+(small?' is-small':'')} onClick={e=>e.stopPropagation()}>
     <div className="history-nav" role="group" aria-label={t.navigation}>{[['records',t.records],['layouts',t.layouts]].map(([key,label])=><button key={key} aria-pressed={view===key} onClick={()=>onView(key)}>{label}</button>)}</div>
     {view==='records'?<>
-      {onLand&&<button type="button" className="land-link" aria-label={LAND_TEXT.look} onClick={onLand}>{LAND_TEXT.look}</button>}
-      {groups.some(g=>g.entries.length)?<div className="history-intro"><p className="history-help">{t.chartHelp}</p><p className="history-help">{t.month}: 1–12</p></div>:<div className="history-empty">{t.empty}</div>}
-      {groups.map(g=><HistoryBed key={g.key+':'+year} group={g} small={small} onEdit={onEdit} onRemove={onRemove}/>)}
-    </>:<><div className="history-intro"><p className="history-help">{t.layoutHelp}</p></div>{!saved.length&&<div className="history-empty">{t.layoutEmpty}</div>}{saved.map(s=><HistoryLayout key={s.id} snap={s} farm={farm} onPrint={onPrint} onRemove={onRemoveSnapshot}/>)}</>}
+
+      {groups.some(g=>g.entries.length)?<details className="ux-legend"><summary>{LAND_TEXT.guide}</summary><p className="history-help">{t.chartHelp} {t.month} 1–12</p></details>:<div className="history-empty">{LAND_TEXT.blankYear.replace("{y}",year)}</div>}
+      {groups.map(g=><HistoryBed key={g.key+':'+year} group={g} index={land} bed={active[g.rid]} onLand={onLand} small={small} onEdit={onEdit} onRemove={onRemove}/>)}
+    </>:<><div className="history-intro">{land.events.some(e=>e.box)&&<button type="button" className="land-link" onClick={()=>onLand(null)}>{LAND_TEXT.otherBeds}</button>}<p className="history-help">{t.layoutHelp}</p></div>{!saved.length&&<div className="history-empty">{t.layoutEmpty}</div>}{saved.map(s=><HistoryLayout key={s.id} snap={s} farm={farm} onPrint={onPrint} onRemove={onRemoveSnapshot}/>)}</>}
   </div>;
 }
 
@@ -1089,10 +1090,14 @@ function HatakeApp({initialData,initialRecovery}) {
 
   const [showFaq, setShowFaq] = useState(false);
 
-  /* ── 文字サイズ（標準・大きめ・特大） ── */
+  /* ── 文字サイズ（標準・大きめ） ── */
   const [uiScale, setUiScale] = useState(function(){
-    try { return Number(localStorage.getItem("hatakebo_uiScale")) || 1.0; } catch(e){ return 1.0; }
+    try { return Number(localStorage.getItem("hatakebo_uiScale")) >= 1.2 ? 1.2 : 1; } catch(e){ return 1; }
   });
+  useEffect(function(){
+    // Migrate only the display preference. The garden and its backups are independent.
+    try { if(Number(localStorage.getItem("hatakebo_uiScale"))>1.2)localStorage.setItem("hatakebo_uiScale","1.2"); } catch(e){}
+  },[]);
   function changeUiScale(v) {
     setUiScale(v);
     try { localStorage.setItem("hatakebo_uiScale", String(v)); } catch(e){}
@@ -2531,7 +2536,99 @@ const BedPlanner=(()=>{
 })();
 
 function BedToolStyle(){
-  return <style>{`.land-link{display:inline-flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;padding:8px 0;font:inherit;font-size:16px;color:#214537;background:none;cursor:pointer;border:none;text-align:left;line-height:1.6;overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:5px}
+  return <style>{`.history-view .history-nav{margin-bottom:12px}
+.history-view .ux-legend{font-size:15px;color:#385540;margin:0 0 10px;text-align:right}
+.ux-legend summary{cursor:pointer;min-height:44px;line-height:44px;text-decoration:underline;text-underline-offset:4px}
+.ux-legend p{text-align:left}
+body button.ux-here{display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap;position:relative;width:100%;padding:10px 22px 10px 0;border:0;border-bottom:1px solid #b6c2b0;min-height:50px;border-radius:0;cursor:pointer;margin:0 0 16px;background:none;color:#234638;font:inherit;font-size:16px;line-height:1.55;text-align:left;box-shadow:none;overflow-wrap:anywhere;white-space:normal;box-sizing:border-box}
+body button.ux-here:hover{background:#eef2e7}
+body button.ux-here:focus-visible{outline:3px solid #257350;outline-offset:2px}
+.ux-here>span:first-child{font-size:15px}
+.spot-crop{display:flex;align-items:center;gap:2px 6px;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}
+.ux-here i{position:absolute;right:4px;top:50%;transform:translateY(-50%);font:25px Georgia}
+.history-bed h2:has(+.ux-here){margin-bottom:0}
+.history-bed h2 small:last-child{margin-left:auto;font-size:15px}
+.ux-detail .land-portion small{margin:0;line-height:1.45}
+.ux-detail .land-portion .land-patch{height:38px}
+.ux-detail .land-entry p{margin:4px 0}
+.ux-detail .land-entry{padding:9px 0}
+.ux-detail .ux-whole{grid-template-columns:1fr}
+.ux-detail .land-side{min-width:0}
+.ux-detail .land-map{margin-bottom:16px}
+.bt-land .ux-map-toggle{display:none}
+.ux-detail .land-overlap,.spot-plan{display:block;background:#e8eee1;padding:10px;border-left:3px solid #53745a}
+.ux-detail .land-overlap .land-patch,.spot-rotation .land-patch,.spot-evidence .land-patch{height:36px;width:100%;max-width:96px;margin:auto}
+.spot-rotation,.spot-evidence{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;line-height:1.5;text-align:left;color:#264635;overflow-wrap:anywhere;font-size:15px}
+.spot-rotation .spot-shape{text-align:center;font-size:14px;max-width:100%;width:102px}
+.spot-rotation>span:last-child,.spot-evidence>span{flex:1 1 120px;min-width:0}
+.spot-rotation>span>span{display:block}
+.spot-evidence .land-patch{margin:0;width:76px}
+.spot-evidence{margin:5px 0}
+.bt-land .spot-link{width:100%;margin:0 0 10px;background:none;box-shadow:none;color:#254832;text-decoration:underline;text-underline-offset:4px;border:0;text-align:left;padding:6px 0;min-height:44px}
+.bt-land .spot-link:after{content:' ›'}
+.spot-tag{flex-shrink:1;max-width:34%;padding:3px 6px;border-left:2px solid #718865;color:#30533e;font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.ux-sheet{overflow-wrap:anywhere}
+.ux-sheet>div{flex-shrink:0}
+
+.ux-sheet .ux-tabs{display:flex;flex-wrap:wrap;gap:0 12px}
+.ux-sheet .ux-tabs button{margin-right:0!important;min-height:44px}
+.ux-sheet .journal-actions{flex-wrap:wrap}
+@container(max-width:690px){
+ .bt-land .ux-map-toggle{display:block;padding:6px 0;text-align:left;background:none;border:0;box-shadow:none;text-decoration:underline;text-underline-offset:4px;min-height:44px;margin-bottom:5px}
+ .ux-map-toggle:before{content:"▸ ";display:inline}
+ .ux-map-toggle[aria-expanded=true]:before{content:"▾ "}
+ .ux-map:not(.is-open){display:none}
+
+}
+@media(max-width:520px){
+ .ux-sheet>div{padding-inline:clamp(10px,calc(6vw / var(--ui-scale,1)),24px)!important}
+ .ux-sheet .ux-header{flex-wrap:wrap;gap:8px}
+ .ux-sheet .ux-name{min-width:0;flex-wrap:wrap}
+ .ux-sheet button,.ux-sheet input{max-width:100%;overflow-wrap:anywhere;white-space:normal}
+}
+
+.bt-land .bt-heading h2 span,.spot-rotation b,.ux-map-toggle{text-wrap:balance}
+@container(max-width:309px){
+ .bt-land .bt-heading h2{font-size:19px;letter-spacing:0}
+ .bt-land .bt-heading h2 svg{display:none}
+}
+.ledger-tight .ledger-list>button{display:grid!important;grid-template-columns:42px minmax(0,1fr) 12px!important;gap:6px 8px!important}
+.ledger-tight .ledger-list>button>span:last-child{grid-column:3;grid-row:1}
+.ledger-tight .ledger-list .spot-tag{max-width:100%;grid-column:1/-1}
+.ledger-narrow .ledger-list>button{padding-inline:0!important;grid-template-columns:minmax(0,1fr) 12px!important}
+.ledger-narrow .ledger-list>button>div:nth-child(2){grid-row:2!important;grid-column:1!important}
+.ledger-narrow .ledger-list>button>span:last-child{grid-row:2!important;grid-column:2!important}
+.ledger-narrow .ledger-list>button>.spot-tag{grid-row:3!important;grid-column:1/-1!important}
+html .ledger-app.ledger-narrow .ledger-navrow{grid-template-columns:minmax(0,1fr)!important}
+html .ledger-app.ledger-narrow .ledger-menu-wrap{grid-column:1}
+html .ledger-app.ledger-narrow .ledger-navtabs button{height:auto;white-space:normal;max-width:100%;overflow-wrap:anywhere}
+html .ledger-narrow .ledger-farms button{min-width:0;max-width:100%;white-space:normal!important}
+html .ledger-narrow .ledger-list>button>div:nth-child(2){overflow-wrap:anywhere}
+html .ledger-app .ledger-list>button .spot-tag{box-sizing:border-box;overflow-wrap:anywhere;text-align:left;white-space:normal}
+.ledger-narrow .land-plan-link{width:100%;overflow-wrap:anywhere}
+.ledger-narrow .ledger-yearnav{grid-template-columns:1fr 1fr;gap:3px}
+.ledger-narrow .ledger-yearnav>div:nth-child(2){grid-area:1/1/2/-1}
+.ledger-narrow .ledger-yearnav .year-arrow{width:100%}
+.ledger-narrow .journal-toolbar button{padding-inline:5px}
+.ledger-narrow .ux-here{padding-right:16px}
+.ledger-narrow .land-head{gap:0;display:block}
+.ledger-narrow .ux-sheet .ux-name{flex-wrap:wrap}
+.ledger-narrow .history-view.is-small .history-bed{padding-inline:8px}
+.ledger-narrow .history-view .ux-here,.ledger-narrow .history-view .spot-crop,.ledger-narrow .history-view .history-bed h2{min-width:0;max-width:100%}
+.ledger-narrow .ledger-list .spot-tag{max-width:100%;min-width:0}
+
+html:not([lang=ja]) .ledger-list>button>.spot-tag{max-width:100%;grid-column:2;grid-row:2;min-width:0}
+html .ledger-tight .ledger-list>button>.spot-tag{max-width:100%;grid-column:1/-1;grid-row:2}
+.ledger-narrow .ledger-yearnav{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.ledger-app .ledger-list>button>.spot-tag{font-size:14px!important}
+
+.spot-rotation b{display:block;text-wrap:balance}
+.ux-sheet .ux-header>div:last-child{margin-left:auto}
+.ux-sheet .ux-header>div:last-child button{min-height:44px;cursor:pointer}
+.ux-sheet .ux-rotation .spot-shape{width:94px}
+.ux-sheet .spot-rotation{column-gap:9px}
+
+.land-link{display:inline-flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;padding:8px 0;font:inherit;font-size:16px;color:#214537;background:none;cursor:pointer;border:none;text-align:left;line-height:1.6;overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:5px}
 .land-link:after{content:"›";font-size:21px}
 .land-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 12px;margin-bottom:8px}
 .land-head .section-title{flex:1;min-width:6em;margin-bottom:0!important}
@@ -3575,7 +3672,6 @@ function ScrollableMenu({children,onClose,scale}) {
 }
 const LAND_TEXT={
   "history": "この場所の履歴",
-  "look": "場所から振り返る",
   "pick": "図か一覧で畝を選ぶ",
   "land": "野菜の配置案",
   "open": "野菜の配置案を見る",
@@ -3615,8 +3711,97 @@ const LAND_TEXT={
   "max": "空いている畝の数まで選びました。",
   "only": "比較できる畝は1本です。",
   "more": "続きを見る",
-  "saved": "記録しました"
+  "saved": "記録しました",
+  "prior": "前年のこの場所",
+  "then": "{y}年のこの場所",
+  "yearLabel": "{y}年",
+  "blankYear": "{y}年の記録はまだありません。",
+  "guide": "記録の見方",
+  "otherBeds": "以前の畝を選んで記録を見る",
+  "mapPick": "畑の図から選び直す",
+  "part": "一部",
+  "full": "全面",
+  "plus": "ほか",
+  "estimateShort": "推定",
+  "repeat3": "同じ科が3年",
+  "repeat2": "前年と同じ科",
+  "seePast": "この畝の履歴を見る",
+  "candidate": "配置案",
+  "why": "選んだ年とその前の2年で、同じ科の野菜と重なる面積の合計が小さくなるように組み合わせています。",
+  "disclaimer": "作付けの記録から分かる範囲です。土や病気の状態を示すものではありません。"
 };
+function landYear(y){return LAND_TEXT.yearLabel.replace('{y}',y);}
+function bedCoverage(box,area){return area<landSize(box)-.01?LAND_TEXT.part:LAND_TEXT.full;}
+function SpotCrop({entry}){
+  const e=entry;
+  return <>{e.crop&&VM[e.vid]&&!VM[e.vid].custom&&<span aria-hidden="true"><VeggieStamp id={e.vid} size={26}/></span>}
+    <b>{e.name||historyEventTitle(e)}</b></>;
+}
+// Only name a crop in the three-year summary if it touched the common patch.
+function spotRotation(index,bed,record){
+  const vid=extractVid(record);
+  if(!VM[vid]?.family)return null;
+  const {hits,level}=landOverlap(index,bed,vid,record);
+  if(!level)return null;
+  const names=[new Set(),new Set()],clips=[];
+  let estimated=false;
+  function add(h,i){names[i].add(h.e.name||VM[h.e.vid]?.name);estimated=estimated||h.e.estimated;}
+  for(const a of hits[1]){
+    if(level==='danger'){
+      for(const b of hits[2]){
+        const common=landClip(a.clip,b.clip);
+        if(common){clips.push(common);add(a,0);add(b,1);}
+      }
+    }else{clips.push(a.clip);add(a,0);}
+  }
+  return {clips,level,estimated,years:names.map((set,i)=>set.size?landYear(index.year-1-i)+' '+[...set].join(' / '):'').filter(Boolean)};
+}
+function SpotRotation({index,box,rotation}){
+  const t=LAND_TEXT,area=landArea(rotation.clips);
+  return <span className="spot-rotation">
+    <span className="spot-shape"><PatchDrawing box={box} clips={rotation.clips}/><span>{bedCoverage(box,area)} · {bedArea(area)}</span></span>
+    <span><b>{rotation.level==='danger'?t.three:t.two}</b>
+      {rotation.years.map(line=><span key={line}>{line}</span>)}
+      {rotation.estimated&&<span>{t.estimate}</span>}
+    </span>
+  </span>;
+}
+function PreviousHere({index,bed,open,overview,record}){
+  if(!bed)return null;
+  const t=LAND_TEXT,box=landBox(bed,index.cell);
+  if(!box)return null;
+  const rotation=overview&&spotRotation(index,bed,record);
+  const past=index.events.filter(e=>e.year<index.year&&!e.shared&&landClip(box,e.box));
+  const e=past.find(e=>e.crop)||past[0];
+  if(!e&&!rotation&&!(overview&&index.events.some(v=>landClip(box,v.box)||v.shared)))return null;
+  let content=t.history;
+  if(rotation)content=<SpotRotation index={index} box={box} rotation={rotation}/>;
+  else if(e){
+    const group=past.filter(v=>v.year===e.year&&v.crop===e.crop);
+    const first=group.filter(v=>e.crop?v.vid===e.vid:v.id===e.id);
+    const area=landArea(first.map(v=>landClip(box,v.box)));
+    content=<><span>{e.year===index.year-1?t.prior:t.then.replace('{y}',e.year)}</span>
+      <span className="spot-crop"><SpotCrop entry={e}/>{area<landSize(box)-.01&&<span>({t.part})</span>}
+      {group.length>first.length&&<span>{t.plus}</span>}
+      {first.some(v=>v.estimated)&&<span>({t.estimateShort})</span>}</span></>;
+  }
+  return <button type="button" className={'ux-here land-history-link'+(rotation?' ux-rotation':'')} onClick={e=>{e.stopPropagation();open(bed.id);}} aria-haspopup="dialog" title={t.history}>
+    {content}<i aria-hidden="true">›</i>
+  </button>;
+}
+function PlacementEvidence({index,bed,vid}){
+  const t=LAND_TEXT,box=landBox(bed,index.cell),{hits}=landOverlap(index,bed,vid);
+  const known=index.events.some(e=>e.family&&e.year>=index.year-2&&landClip(e.box,box));
+  return hits.some(row=>row.length)?<div className="land-note"><b>{t.same}</b>{hits.map((row,j)=>{
+    if(!row.length)return null;
+    const clips=row.map(h=>h.clip),area=landArea(clips);
+    return <div key={j} className="spot-evidence">
+      <PatchDrawing box={box} clips={clips}/>
+      <span>{landYear(index.year-j)}　{Array.from(new Set(row.map(h=>h.e.name))).join(' / ')}<br/>{bedCoverage(box,area)} · {bedArea(area)}{row.some(h=>h.e.estimated)&&' · '+t.estimateShort}</span>
+    </div>;
+  })}</div>:<p className="land-note">{known?t.none:t.unknown}</p>;
+}
+
 function landBedList(index,beds){
   const rows=Object.values(beds).map((r,i)=>({r,box:landBox(r,index.cell),number:i+1,title:r.name}));
   const used=new Set(rows.map(v=>landKey(v.box)));
@@ -3656,26 +3841,31 @@ function PatchDrawing({box,clips}){
     {clips.map((b,i)=><rect key={i} x={b.l-box.l} y={b.t-box.t} width={b.r-b.l} height={b.b-b.t} fill={'url(#lines'+id+')'}/>)}
   </svg>;
 }
-function LandHistory({farm,index,beds,current,initial,onBack}){
+function LandHistory({farm,index,beds,current,initial,candidate,archive,onBack}){
   const t=LAND_TEXT;
   const rows=useMemo(()=>landBedList(index,beds),[index,beds]);
-  const [pos,setPos]=useState(()=>Math.max(0,rows.findIndex(v=>v.r?.id===initial)));
+  const [pos,setPos]=useState(()=>Math.max(0,rows.findIndex(v=>archive?!v.r:v.r?.id===initial)));
   const [filter,setFilter]=useState('all'),[limit,show]=useState(18);
-  const pick=n=>{setPos(n);show(18);};
+  const [mapOpen,setMapOpen]=useState(!initial);
+  const pick=n=>{setPos(n);show(18);setMapOpen(false);};
   const target=rows[pos],box=target?.box;
-  const overlap=target?.r&&landOverlap(index,target.r,extractVid(current[target.r.id]),current[target.r.id]);
-  const shared=overlap?.level==='danger'?overlap.hits[1].flatMap(a=>overlap.hits[2].map(b=>landClip(a.clip,b.clip)).filter(Boolean)):overlap?.hits[1].map(a=>a.clip)||[];
+  const suggested=candidate&&target?.r?.id===initial;
+  const rotation=target?.r&&spotRotation(index,target.r,current[target.r.id]);
   const list=index.events.filter(e=>(filter==='all'||filter===(e.crop?'crops':'soil'))&&(e.shared||landClip(box,e.box)));
-  return <BedPanel kind="land" title={t.history} farm={farm} year={index.year} size={plotSize(farm)} onBack={onBack}>
-    <div className="land-layout">
+  return <BedPanel kind="land" title={target?target.title+' · '+t.history:t.history} farm={farm} year={index.year} size={plotSize(farm)} onBack={onBack}>
+    <div className="land-layout ux-detail">
       <div className="land-side">
-        {!!rows.length&&<><label>{t.pick}<select value={pos} onChange={e=>pick(+e.target.value)}>
-          {rows.map((v,i)=><option key={i} value={i}>{v.r?'':t.former+' · '}{v.title}</option>)}
-        </select></label>
-        <LandMap farm={farm} rows={rows} target={pos} onPick={pick}/>
-        {shared.length>0&&<div className="land-overlap"><PatchDrawing box={box} clips={shared}/><div>{overlap.level==='danger'?t.three:t.two}<br/><strong>{bedArea(landArea(shared))}</strong></div></div>}
-        <p className="land-note">{t.legend}</p></>}
-        {index.unknown.length>0&&<p className="land-note">{t.uncertain}</p>}
+        {!!rows.length&&<>
+          <button type="button" className="ux-map-toggle" aria-expanded={mapOpen} onClick={()=>setMapOpen(v=>!v)}>{t.mapPick}</button>
+          <div className={'ux-map'+(mapOpen?' is-open':'')}>
+            <label>{t.pick}<select value={pos} onChange={e=>{setPos(+e.target.value);show(18);}}>
+              {rows.map((v,i)=><option key={i} value={i}>{v.r?'':t.former+' · '}{v.title}</option>)}
+            </select></label>
+            <LandMap farm={farm} rows={rows} target={pos} onPick={pick}/>
+          </div>
+          {filter!=='soil'&&rotation&&<div className="land-overlap"><SpotRotation index={index} box={box} rotation={rotation}/></div>}
+          {filter!=='soil'&&suggested&&<div className="spot-plan"><strong>{t.candidate} · {VM[candidate]?.name}</strong><PlacementEvidence index={index} bed={target.r} vid={candidate}/></div>}
+        </>}
       </div>
       <div>
         <div className="land-filters">{['all','crops','soil'].map(k=><button key={k} type="button" aria-pressed={filter===k} onClick={()=>{setFilter(k);show(18);}}>{t[k]}</button>)}</div>
@@ -3683,25 +3873,28 @@ function LandHistory({farm,index,beds,current,initial,onBack}){
         {list.slice(0,limit).map((e,i)=>{
           const clip=landClip(box,e.box);
           return <Fragment key={e.id+'-'+i}>
-            {(!i||e.year!==list[i-1].year)&&<h3 className="land-year">{e.year}</h3>}
-            <div className="land-entry">
-              <div><small>{entryDate(e)}{e.shared?'':e.place?' · '+e.place:''}</small>
-                <strong>{e.crop?e.name||WORK_TYPES.plant:historyEventTitle(e)}</strong>
-                {e.shared&&<small>{t.whole}</small>}
+            {(!i||e.year!==list[i-1].year)&&<h3 className="land-year">{landYear(e.year)}</h3>}
+            <div className={clip?"land-entry":"land-entry ux-whole"}>
+              <div><small>{entryDate(e)}{e.shared||!e.place||e.place===target?.title?'':' · '+e.place}</small>
+                <div className="spot-crop"><SpotCrop entry={e}/></div>
+                {!e.crop&&e.name&&<small>{WORK_TYPES[e.kind]}</small>}
+                {e.shared&&!e.amount&&<small>{t.whole}</small>}
                 {e.amount&&<div>{e.shared?t.total:t.amount}　{e.amount}</div>}
                 {e.note&&<p>{e.note}</p>}
                 {e.estimated&&<small>{t.estimate}</small>}
               </div>
-              {clip&&<div className="land-portion"><PatchDrawing box={box} clips={[clip]}/><small title={t.portion} aria-label={t.portion+' '+bedArea(landSize(clip))}>{bedArea(landSize(clip))}</small></div>}
+              {clip&&<div className="land-portion"><PatchDrawing box={box} clips={[clip]}/><small title={t.portion}>{bedCoverage(box,landSize(clip))}<br/>{bedArea(landSize(clip))}</small></div>}
             </div>
           </Fragment>;
         })}
         {list.length>limit&&<button type="button" className="land-pad" onClick={()=>show(limit+18)}>{t.more} ({list.length-limit})</button>}
+        <p className="land-note">{rows.length>0&&t.legend} {index.unknown.length>0&&t.uncertain} {filter!=='soil'&&rotation&&t.disclaimer}</p>
       </div>
     </div>
   </BedPanel>;
 }
-function Placement({farm,index,beds,current,draft,onBack,onPlant}){
+
+function Placement({farm,index,beds,current,draft,onBack,onPlant,onLand}){
   const t=LAND_TEXT;
   const free=useMemo(()=>Object.values(beds).filter(b=>!extractVid(current[b.id])),[beds,current]);
   const [selected,select]=useState(draft.selected||[]);
@@ -3724,7 +3917,7 @@ function Placement({farm,index,beds,current,draft,onBack,onPlant}){
         <h3 tabIndex={-1} ref={heading}>{proposal?t.free+'　'+free.length:t.choose}</h3>
         {proposal&&<LandMap farm={farm} rows={landBedList({...index,events:[]},beds)} places={proposal} current={current}/>}
         {!proposal&&<p className="land-note">{t.rule}</p>}
-        <p className="land-note">{proposal?t.swap:t.limit}</p>
+        <p className="land-note">{proposal?t.swap:t.limit}</p>{proposal&&hasData&&free.length>1&&<p className="land-note">{t.why}</p>}
 
       </div>
       {!proposal?<div>
@@ -3741,15 +3934,16 @@ function Placement({farm,index,beds,current,draft,onBack,onPlant}){
         {draft.saved&&<p className="land-note" role="status">✓ {VM[draft.saved]?.name}　{t.saved}</p>}
         {(!hasData||free.length===1)&&<p className="land-note">{free.length===1?t.only:t.noData}</p>}
         {proposal.map(({vid,rid},i)=>{
-          const bed=beds[rid],box=landBox(bed,index.cell);
-          const {hits}=landOverlap(index,bed,vid);
-          const known=index.events.some(e=>e.family&&e.year>=index.year-2&&landClip(e.box,box));
+          const bed=beds[rid];
+
           return <div key={vid} className="land-choice">
             <div className="land-choice-head"><VeggieStamp id={vid} size={32}/><strong>{VM[vid].name}</strong></div>
             <select aria-label={VM[vid].name+' · '+t.change} value={rid} disabled={free.length===1} onChange={e=>swap(i,e.target.value)}>
               {free.map(r=><option key={r.id} value={r.id}>{r.name}　{bedArea(landSize(landBox(r,index.cell)))}</option>)}
             </select>
-            {hits.some(row=>row.length)?<div className="land-note"><b>{t.same}</b>{hits.map((row,j)=>row.length>0&&<div key={j}>{index.year-j}　{Array.from(new Set(row.map(h=>h.e.name))).join(' / ')}　{bedArea(landArea(row.map(h=>h.clip)))}</div>)}</div>:<p className="land-note">{known?t.none:t.unknown}</p>}
+
+            <PlacementEvidence index={index} bed={bed} vid={vid}/>
+            <button type="button" aria-haspopup="dialog" className="spot-link" aria-label={VM[vid].name+' · '+bed.name+' · '+t.seePast} onClick={()=>onLand(rid,vid)}>{t.seePast}</button>
             <button type="button" className="land-record" onClick={()=>onPlant({selected,proposal},vid,rid)}>{t.plant}　›</button>
           </div>;
         })}
@@ -4284,14 +4478,14 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
                     <span style={{fontSize:14,color:C.ink}}>文字の大きさ</span>
                   </div>
                   <div style={{display:"flex",gap:5}}>
-                    {[{v:1.0,l:"標準"},{v:1.2,l:"大きめ"},{v:1.4,l:"特大"}].map(function(o){
+                    {[{v:1.0,l:"標準"},{v:1.2,l:"大きめ"}].map(function(o){
                       var sel = Math.abs((uiScale||1.0)-o.v)<0.01;
                       return (
-                        <button key={o.v}
+                        <button key={o.v} aria-pressed={sel}
                           onClick={function(e){e.stopPropagation();onChangeUiScale(o.v);}}
                           style={{flex:1,padding:"9px 0",border:"2px solid "+(sel?C.ink:C.inkLine),
                             background:sel?C.ink:"transparent",color:sel?C.paper:C.inkFaint,
-                            fontSize:o.v===1.0?12:o.v===1.2?14:16,cursor:"pointer",fontFamily:SERIF}}>
+                            minWidth:0,minHeight:44,overflowWrap:"anywhere",fontSize:o.v===1?15:17,cursor:"pointer",fontFamily:SERIF}}>
                           {o.l}
                         </button>
                       );
@@ -4458,7 +4652,7 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
                   const warn=checkRot(fid,ridge.id,year,plantings,soil,farmRidges,land);
                   const isSel=selRid===ridge.id;
                   return (
-                    <button key={ridge.id} aria-label={ridge.name+" "+(vg?vg.name:"野菜未登録")} aria-pressed={ledgerDesktop?previewRidge&&previewRidge.id===ridge.id:isSel}
+                    <button key={ridge.id} aria-label={ridge.name+" "+(vg?vg.name:"野菜未登録")+(warn?" "+(warn==="danger"?LAND_TEXT.repeat3:LAND_TEXT.repeat2):"")} aria-pressed={ledgerDesktop?previewRidge&&previewRidge.id===ridge.id:isSel}
                       onClick={function(e){e.stopPropagation();selectLedgerRidge(ridge.id);}}
                       style={{display:"flex",alignItems:"center",gap:12,padding:"11px 10px",marginBottom:4,cursor:"pointer",background:isSel?C.indigoPale:C.paper2,border:"1px solid "+(isSel?C.indigo:C.inkLine),borderRadius:3,transition:"all .1s"}}>
                       <div style={{width:42,height:42,border:"2px solid "+(vg?C.inkLine:C.indigo),background:vg?C.paper:C.indigoPale,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,borderRadius:2}}>
@@ -4475,9 +4669,7 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
                         )}
                       </div>
                       {warn && (
-                        <div style={{flexShrink:0,padding:"3px 7px",border:"1px solid "+(warn==="danger"?C.red:C.orange),color:warn==="danger"?C.red:C.orange,fontSize:14,fontFamily:HAND}}>
-                          {warn==="danger"?"連作":"注意"}
-                        </div>
+                        <div className="spot-tag">{warn==="danger"?LAND_TEXT.repeat3:LAND_TEXT.repeat2}</div>
                       )}
                       <span style={{fontSize:20,color:C.inkFaint,flexShrink:0}}>›</span>
                     </button>
@@ -4496,7 +4688,7 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
         )}
 
         <HistoryStyle/>
-        {farm && mainTab === "history" && <HistoryView key={fid} onLand={land.events.length||land.unknown.length?()=>setLandView({}):null} allBeds={ridges[fid]||{}} entries={timeline} year={year} view={historyView} onView={setHistoryView} snapshots={snapshots[fid]||[]} farm={farm} small={viewportWidth/(uiScale||1)<700} onEdit={setWorkDraft} onRemove={removeWork} onPrint={snap=>{setPrintSnap(snap);setShowPrint(true);}} onRemoveSnapshot={sid=>{delSnapshot(sid);showToast(HISTORY_LABELS.deletedLayout,function(){});}}/>}
+        {farm && mainTab === "history" && <HistoryView key={fid} land={land} active={farmRidges} onLand={rid=>setLandView({initial:rid,archive:!rid})} allBeds={ridges[fid]||{}} entries={timeline} year={year} view={historyView} onView={setHistoryView} snapshots={snapshots[fid]||[]} farm={farm} small={viewportWidth/(uiScale||1)<700} onEdit={setWorkDraft} onRemove={removeWork} onPrint={snap=>{setPrintSnap(snap);setShowPrint(true);}} onRemoveSnapshot={sid=>{delSnapshot(sid);showToast(HISTORY_LABELS.deletedLayout,function(){});}}/>}
       </div>
 
       </div>
@@ -4525,8 +4717,8 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
       {showGuide && <WelcomeGuide onClose={closeGuide} isTouchDevice={isTouchDevice}/>}
 
       <BedToolStyle/>
-      {landView&&<LandHistory farm={farm} index={land} beds={farmRidges} current={farmPlant} initial={landView.initial} onBack={()=>setLandView(null)}/>}
-      {placement&&!workDraft&&availableForPlan&&<Placement farm={farm} index={land} beds={farmRidges} current={farmPlant} draft={placement}
+      {landView&&<LandHistory farm={farm} index={land} beds={farmRidges} current={farmPlant} initial={landView.initial} archive={landView.archive} candidate={landView.candidate} onBack={()=>setLandView(null)}/>}
+      {placement&&!workDraft&&availableForPlan&&<Placement farm={farm} index={land} beds={farmRidges} current={farmPlant} draft={placement} onLand={(initial,candidate)=>setLandView({initial,candidate})}
         onBack={()=>setPlacement(null)} onPlant={(next,vid,rid)=>{setPlacement(next);setWorkDraft({year,kind:"plant",suggestedVid:vid,rid});}}/>}
       {showRidgePicker && farm && (
         <RidgePicker key={fid+":"+year} recordRevision={recordRevision} eligible={!s1&&!editBed&&!editFarm&&!Object.values(ridges[fid]||{}).some(r=>r.addedFrom>year)}
@@ -4546,12 +4738,12 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
 
       {workDraft&&<WorkForm farm={rawFarm} beds={ridges[fid]||{}} initial={workDraft} onSave={saveWork} onClose={()=>setWorkDraft(null)} onSaveLayout={saveSnapshot} canSaveLayout={!hasSavedLayout||saveError} layoutSaveError={saveError} layoutSaveLabel={year===cy?HISTORY_LABELS.save:HISTORY_LABELS.pastSave.replace("{year}",year)}/> }
       {selRid && selRidgeObj && (
-        <RidgeSheet key={selRid}
+        <RidgeSheet key={selRid} land={land}
           editable={editMode} entries={timeline.filter(e=>entryAtBed(e,selRid,ridges[fid]||{}))} onRecord={kind=>openWork(selRid,kind)} onEditEntry={e=>{closeSheet();setWorkDraft(e);}} onRemoveEntry={removeWork}
           ridge={selRidgeObj} year={year} farmId={fid} cellCm={farm&&farm.cellCm} plantings={plantings}
           soil={soil} farmRidges={farmRidges}
           planting={gp(selRid)} history={gh(selRid)}
-          warning={checkRot(fid,selRid,year,plantings,soil,farmRidges,land)} onLand={()=>setLandView({initial:selRid})}
+          onLand={()=>setLandView({initial:selRid})}
           tab={tab} onTabChange={setTab}
           initMonth={sharedMonth} initDay={sharedDay}
           onEdit={function(){setEditBed(true);}} onSplit={function(){splitBed(selRid);}}
@@ -4738,7 +4930,7 @@ const FAQ_DATA = [
       {
         "q": "文字や畑の図を、もう少し大きく見たいです",
         "a": [
-          "「メニュー」メニューの「文字の大きさ」で「大きめ」または「特大」を選んでください。選んだ大きさは、次に同じブラウザで使うときも引き継ぎます。",
+          "「メニュー」を開き、「文字の大きさ」で「大きめ」を選んでください。選んだ大きさは、次に同じブラウザで使うときも引き継ぎます。",
           "畑の図には、別に表示倍率の調整もあります。見たい場所を大きくして確認してください。「メニュー」の項目が下に隠れているときは、メニューの中を上下にスクロールできます。"
         ]
       }
@@ -4990,7 +5182,7 @@ function SnapMiniMap({ farm, ridges, plantings }) {
 /* ══════════════════════════════════════
    畝ボトムシート
 ══════════════════════════════════════ */
-function RidgeSheet({ onLand, editable, entries, onRecord, onEditEntry, onRemoveEntry, ridge, year, farmId, cellCm, plantings, soil, farmRidges, planting, history, warning, tab, onTabChange, initMonth, initDay, onEdit, onSplit, onRename, onSelect, onClear, onDelete, onClose }) {
+function RidgeSheet({ land,onLand, editable, entries, onRecord, onEditEntry, onRemoveEntry, ridge, year, farmId, cellCm, plantings, soil, farmRidges, planting, history, tab, onTabChange, initMonth, initDay, onEdit, onSplit, onRename, onSelect, onClear, onDelete, onClose }) {
   const sheetRef=useRef(null);
   useEffect(function(){var old=document.activeElement;sheetRef.current.focus();return function(){if(old&&old.isConnected)old.focus();};},[]);
   var cm = cellCm || 100;
@@ -5018,15 +5210,15 @@ function RidgeSheet({ onLand, editable, entries, onRecord, onEditEntry, onRemove
   });
 
   return (
-    <div ref={sheetRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={ridge.name+"の記録"} onKeyDown={function(e){if(e.key==="Escape"){e.stopPropagation();onClose();}if(e.key==="Tab"){var nodes=Array.from(sheetRef.current.querySelectorAll('button:not([disabled]),input,summary')).filter(n=>n.getClientRects().length),first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&(document.activeElement===first||document.activeElement===sheetRef.current)){e.preventDefault();last.focus();}else if(!e.shiftKey&&(document.activeElement===last||document.activeElement===sheetRef.current)){e.preventDefault();first.focus();}}}} onClick={function(e){e.stopPropagation();}}
+    <div className="ux-sheet" ref={sheetRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={ridge.name+"の記録"} onKeyDown={function(e){if(e.key==="Escape"){e.stopPropagation();onClose();}if(e.key==="Tab"){var nodes=Array.from(sheetRef.current.querySelectorAll('button:not([disabled]),input,summary')).filter(n=>n.getClientRects().length),first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&(document.activeElement===first||document.activeElement===sheetRef.current)){e.preventDefault();last.focus();}else if(!e.shiftKey&&(document.activeElement===last||document.activeElement===sheetRef.current)){e.preventDefault();first.focus();}}}} onClick={function(e){e.stopPropagation();}}
       style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:720,zIndex:40,background:C.paper,border:"2px solid "+C.ink,borderRadius:"14px 14px 0 0",boxShadow:"0 -8px 40px rgba(28,20,8,0.18)",maxHeight:"calc(85dvh / var(--ui-scale, 1))",overflowY:"auto",display:"flex",flexDirection:"column",fontFamily:SANS}}>
 
       <div style={{padding:"12px 24px 0"}}>
         <div style={{width:36,height:3,background:C.inkLine,borderRadius:2,margin:"0 auto 14px"}}/>
 
         {/* 畝名＋野菜ヘッダー */}
-        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10}}>
-          <div style={{display:"flex",alignItems:"center",gap:12}}>
+        <div className="ux-header" style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10}}>
+          <div className="ux-name" style={{display:"flex",alignItems:"center",gap:12}}>
             {vg ? (
               <div style={{width:52,height:52,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,border:"1px solid "+C.inkLine,background:C.paper2}}>
                 <VeggieStamp id={vg.id} size={44}/>
@@ -5065,24 +5257,10 @@ function RidgeSheet({ onLand, editable, entries, onRecord, onEditEntry, onRemove
         </div>
 
         {editable&&<details open style={{marginBottom:12}}><summary style={{minHeight:44,padding:"10px 0",fontSize:14,cursor:"pointer",color:C.inkFaint}}>この畝を編集</summary><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button onClick={onEdit} style={{minHeight:44,fontSize:16}}>畝の大きさ・位置を編集</button><button onClick={onSplit} style={{minHeight:44,fontSize:16}}>2区画に分ける</button></div></details>}
-        {/* 連作警告 */}
-        {warning && (
-          <div style={{display:"flex",gap:10,alignItems:"center",padding:"9px 14px",marginBottom:10,borderLeft:"4px solid "+(warning==="danger"?C.red:C.orange),background:warning==="danger"?C.redPale:C.orangePale}}>
-            <Hanko text="歴" color={warning==="danger"?C.red:C.orange}/>
-            <div>
-              <div style={{fontSize:14,fontWeight:"bold",color:warning==="danger"?C.red:C.orange,fontFamily:HAND,letterSpacing:1}}>
-                {warning==="danger"?"同じ科が3年続いています":"前年と同じ科です"}
-              </div>
-              <div style={{fontSize:14,color:C.inkFaint,marginTop:2,fontFamily:HAND}}>
-                {"登録された作付け履歴による表示です。土や病気の状態を示すものではありません。"}
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* タブ */}
-      <div style={{display:"flex",borderBottom:"2px solid "+C.ink,padding:"0 24px"}}>
+      <div className="ux-tabs" style={{display:"flex",borderBottom:"2px solid "+C.ink,padding:"0 24px"}}>
         {[{id:"overview",label:"今のようす"},{id:"history",label:"これまでの記録"}].map(function(t){
           return (
             <button key={t.id} onClick={function(){onTabChange(t.id);}}
@@ -5093,16 +5271,17 @@ function RidgeSheet({ onLand, editable, entries, onRecord, onEditEntry, onRemove
         })}
       </div>
 
-      <div style={{overflowY:"auto",flex:1,padding:"14px 24px 24px"}}>
+      <div className="ux-sheet-body" style={{padding:"14px 24px 24px"}}>
 
+        <PreviousHere overview index={land} bed={ridge} open={onLand} record={planting}/>
         {tab!=="history"&&<div className="work-overview">
-          <h3>{year}年の記録</h3><p style={{overflowWrap:"anywhere"}}>{vg?vg.name+"を記録しています。":"野菜の記録はまだありません。休ませている畝も、そのまま残せます。"}</p>
+          
           {vg&&vg.custom&&<p className="journal-help">名前だけで残せます。自由入力の野菜は連作判定の対象外です。</p>}
           <div className="journal-actions"><button className="journal-primary" onClick={()=>onRecord("plant")}>野菜を植えた</button><button onClick={()=>onRecord("fertilizer")}>作業を記録</button></div>
           {vg&&<section className="finish-growing" style={{marginTop:20}}><h3 style={{fontSize:16,margin:"0 0 8px"}}>栽培を終える</h3><p>前の野菜を履歴に残し、地図を空欄にします。</p><button style={{minHeight:44,padding:"10px 16px",fontSize:16,cursor:"pointer"}} onClick={onClear}>栽培を終了する</button></section>}
         </div>}
         {tab==="history"&&<div><p>年をまたいだ作付けと作業の記録です。畑全体の作業も含みます。</p><WorkTimeline entries={entries||[]} onEdit={onEditEntry} onRemove={onRemoveEntry}/></div>}
-        <button type="button" className="land-link land-history-link" aria-label={LAND_TEXT.history} onClick={onLand}>{LAND_TEXT.history}</button>
+        
         <div className="ridge-delete" style={{marginTop:24,paddingTop:16,borderTop:"1px solid "+C.inkLine}}><h3 style={{fontSize:16,margin:"0 0 8px"}}>この畝を削除</h3><p>この年以降の図から畝を外します。過去の記録と変更前の図は残ります。</p><button style={{minHeight:44,padding:"10px 16px",fontSize:16,border:"1px solid "+C.red,background:C.paper,color:C.red,cursor:"pointer"}} onClick={()=>{if(confirm("この年以降の図から畝を削除しますか？"))onDelete();}}>畝を削除する</button></div>
 
       </div>
