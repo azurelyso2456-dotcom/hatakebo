@@ -923,7 +923,7 @@ function HistoryView({land,active,onLand,allBeds,entries,year,view,onView,snapsh
   </div>;
 }
 
-function WorkForm({farm,beds,initial,onSave,onClose,onSaveLayout,canSaveLayout,layoutSaveLabel,layoutSaveError}) {
+function WorkForm({farm,beds,initial,index,timeline,legacy,byYear,onPlan,onLand,onSave,onClose,onSaveLayout,canSaveLayout,layoutSaveLabel,layoutSaveError}) {
   const [layoutAttempted,setLayoutAttempted]=useState(false);
   const layoutNoticeRef=useRef(null);
   useEffect(()=>{if(layoutAttempted&&!canSaveLayout&&layoutNoticeRef.current)layoutNoticeRef.current.focus({preventScroll:true});},[layoutAttempted,canSaveLayout]);
@@ -942,7 +942,30 @@ function WorkForm({farm,beds,initial,onSave,onClose,onSaveLayout,canSaveLayout,l
   const [dateYear,setDateYear]=useState(String(initial.year||new Date().getFullYear()));
   const [error,setError]=useState("");
   var yr=unknown?Number(dateYear):Number(date.slice(0,4));
-  var available=bedsAt(beds,yr);
+  const pickCrop=(id,el)=>{
+    setVid(id);setError("");
+    if(!rid)requestAnimationFrame(()=>{
+      const next=el.closest('fieldset')?.querySelector('.bed-choice');
+      if(next)next.scrollIntoView({block:"nearest"});
+    });
+  };
+  const available=useMemo(()=>bedsAt(beds,yr),[beds,yr]);
+  const [planning,setPlanning]=useState(false);
+  const [editChoice,setEditChoice]=useState(false);
+  const [choiceVersion,bumpChoice]=useState(0);
+  const current=useMemo(()=>byYear?.[yr]||{},[byYear,yr]);
+  const validYear=Number.isInteger(yr)&&yr>=1900&&yr<=2200;
+  const plantIndex=useMemo(()=>kind!=="plant"||!validYear?null:yr===index.year?index:landIndex(farm,beds,timeline,legacy,yr),[kind,validYear,yr,index,farm,beds,timeline,legacy]);
+  const field=useMemo(()=>validYear?geometryAt(farm,yr):farm,[farm,validYear,yr]);
+  const offered=!!initial.suggestedVid;
+  const concise=offered&&!editChoice;
+  const many=kind==="plant"&&!offered&&!rid&&!vid&&yr===index.year&&Object.values(available).filter(r=>!extractVid(current[r.id])).length>1;
+  function chooseBed(id){setRid(id);setError("");}
+  function takePlan(next,chosen,id){
+    setPlanning(false);setVid(chosen);chooseBed(id);setEditChoice(false);setVegQuery("");
+    requestAnimationFrame(()=>{const form=document.querySelector(".land-work");if(form){form.scrollTop=0;form.querySelector("select")?.focus({preventScroll:true});}});
+    onPlan(next,chosen,id);
+  }
   function submit(e){e.preventDefault();
     if(!Number.isInteger(yr)||yr<1900||yr>2200||(!unknown&&!/^\d{4}-\d{2}-\d{2}$/.test(date))){setError("日付または年を確認してください。");return;}
     if(rid&&rid!=="__legacy_place__"&&!available[rid]&&!(initial.id&&initial.rid===rid)){setError("この年に記録する畝を選んでください。畑全体も選べます。");return;}
@@ -950,12 +973,21 @@ function WorkForm({farm,beds,initial,onSave,onClose,onSaveLayout,canSaveLayout,l
     var d=unknown?[yr,null,null]:date.split("-").map(Number);if(monthOnly&&!unknown)d[2]=null;
     onSave({id:initial.id||"work_"+Date.now()+"_"+Math.random().toString(36).slice(2,7),kind:isWeeding?"note":kind,...(isWeeding?{activity:"weed"}:{}),rid:rid==="__legacy_place__"?null:rid||null,year:d[0],month:d[1],day:d[2],name:isWeeding?WORK_TYPES.weed:name.trim(),vid:isWeeding?"":vid,amount:isWeeding?"":amount.trim(),note:note.trim(),createdAt:initial.createdAt||Date.now(),place:rid==="__legacy_place__"?initial.place:available[rid]?available[rid].name:initial.id&&initial.rid===rid?initial.place:"畑全体",geometry:initial.id&&initial.rid===rid&&initial.year===yr&&initial.geometry?initial.geometry:available[rid]?Object.fromEntries(BED_GEOMETRY.map(k=>[k,available[rid][k]])):initial.id&&(initial.rid===rid||rid==="__legacy_place__")?initial.geometry||null:null});
   }
-  return <EditDialog title={initial.id?"作業の記録を訂正":"作業を記録"} onClose={onClose} compactClose><form className="journal-form" onSubmit={submit}>
-    <label>どこで<select value={rid} onChange={e=>setRid(e.target.value)}><option value="">畑全体</option>{legacyPlace&&<option value="__legacy_place__">{initial.place}</option>}{Object.values(available).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}{initial.id&&rid&&rid!=="__legacy_place__"&&!available[rid]&&<option value={rid}>{initial.place}（以前の畝）</option>}</select></label>
+  return <><EditDialog title={initial.id?"作業の記録を訂正":"作業を記録"} onClose={onClose} compactClose><form className="journal-form" onSubmit={submit}>
+    <label>どこで<select value={rid} onChange={e=>{chooseBed(e.target.value);bumpChoice(v=>v+1);}}><option value="">{kind==="plant"?LAND_TEXT.bedPrompt:"畑全体"}</option>{legacyPlace&&<option value="__legacy_place__">{initial.place}</option>}{Object.values(available).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}{initial.id&&rid&&rid!=="__legacy_place__"&&!available[rid]&&<option value={rid}>{initial.place}（以前の畝）</option>}</select></label>
     <label>何をした<select value={kind.startsWith("green")?"green":kind} onChange={e=>setKind(e.target.value)}>{Object.entries(WORK_TYPES).filter(([k])=>!["greenSow","greenCut","greenMix"].includes(k)&&(k!=="end"||initial.kind==="end")&&(k!=="plant"||!initial.id)).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
     {kind.startsWith("green")&&kind!=="green"&&<span className="journal-help" style={{marginTop:-12}}>{WORK_TYPES[kind]}</span>}
-    {kind==="plant"?<fieldset style={{border:0,padding:0,minWidth:0}}><legend>野菜を選ぶ</legend><input aria-label="野菜を探す" placeholder="野菜の名前で探す" value={vegQuery} onChange={e=>setVegQuery(e.target.value)}/><span className="journal-help">今の月の候補から並びます。季節外の野菜も選べます。</span><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(105px,1fr))",gap:8,maxHeight:230,overflowY:"auto",margin:"10px 0"}}>{seasonalVegetables(VEGGIES,new Date().getMonth()+1).filter(v=>cropMatches(v,vegQuery)).map(v=><button type="button" key={v.id} aria-label={v.name} aria-pressed={vid===v.id} onClick={()=>setVid(v.id)} style={{padding:8,border:"2px solid "+(vid===v.id?C.indigo:C.inkLine),background:vid===v.id?C.indigoPale:C.paper,color:C.ink,display:"flex",flexDirection:"column",alignItems:"center"}}><VeggieStamp id={v.id} size={36}/>{v.name}</button>)}</div><p role="status">{vid?"選択中："+VM[vid].name:"野菜を1つ選んでください"}</p><span className="journal-help">前の野菜がある場合は、履歴に残して植え替えます。</span></fieldset>:kind!=="note"&&!isWeeding&&<label>{kind==="fertilizer"?"肥料・堆肥の名前（任意）":kind.startsWith("green")?"緑肥の名前（任意）":"野菜の名前（任意）"}<input value={name} maxLength={80} onChange={e=>setName(e.target.value)} placeholder={kind==="fertilizer"?"例：牛ふん堆肥":kind.startsWith("green")?"例：エンバク":"分かる範囲で"}/></label>}
-    {kind==="plant"&&<CustomCropInput value={vid} onChange={setVid}/>}
+    {kind==="plant"?<fieldset className={concise?"bc-selected":undefined} style={{border:0,padding:0,minWidth:0}}>
+      <legend>{concise?LAND_TEXT.checkPlant:LAND_TEXT.workCrop}</legend>
+      {!concise&&<><input aria-label="野菜を探す" placeholder="野菜の名前で探す" value={vegQuery} onChange={e=>setVegQuery(e.target.value)}/><span className="journal-help">今の月の候補から並びます。季節外の野菜も選べます。</span><div className="bc-grid" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(105px,1fr))",gap:8,maxHeight:230,overflowY:"auto",margin:"10px 0"}}>{seasonalVegetables(VEGGIES,new Date().getMonth()+1).filter(v=>cropMatches(v,vegQuery)).map(v=><button type="button" key={v.id} aria-label={v.name} aria-pressed={vid===v.id} onClick={e=>pickCrop(v.id,e.currentTarget)} style={{padding:8,border:"2px solid "+(vid===v.id?C.indigo:C.inkLine),background:vid===v.id?C.indigoPale:C.paper,color:C.ink,display:"flex",flexDirection:"column",alignItems:"center"}}><VeggieStamp id={v.id} size={36}/>{v.name}</button>)}</div></>}
+      {vid&&VM[vid]&&plantIndex&&Object.keys(available).length>0?
+        <BedChoice key={JSON.stringify([yr,vid,choiceVersion])} index={plantIndex} farm={field} available={available} current={current} rid={rid} vid={vid} change={chooseBed} allowCompare={!offered}/>:
+        <p role="status">{vid&&VM[vid]?"選択中："+VM[vid].name:"野菜を1つ選んでください"}</p>}
+      {concise&&<button type="button" className="bc-link" onClick={()=>setEditChoice(true)}>{LAND_TEXT.different}</button>}
+      {many&&<button type="button" className="bc-link bc-many" aria-haspopup="dialog" onClick={()=>setPlanning(true)}>{LAND_TEXT.chooseMany}</button>}
+      {rid&&extractVid(current[rid])&&<span className="journal-help bc-existing">前の野菜がある場合は、履歴に残して植え替えます。</span>}
+    </fieldset>:kind!=="note"&&!isWeeding&&<label>{kind==="fertilizer"?"肥料・堆肥の名前（任意）":kind.startsWith("green")?"緑肥の名前（任意）":"野菜の名前（任意）"}<input value={name} maxLength={80} onChange={e=>setName(e.target.value)} placeholder={kind==="fertilizer"?"例：牛ふん堆肥":kind.startsWith("green")?"例：エンバク":"分かる範囲で"}/></label>}
+    {kind==="plant"&&!concise&&<CustomCropInput value={vid} onChange={setVid}/>}
     {kind==="plant"&&!Object.keys(available).length&&<p className="journal-help">この年には畝がありません。「畑のようす」で畝を作るか、畝がある年を選んでください。</p>}
     <label>いつ{unknown?<input aria-label="作業した年" aria-describedby="work-date-help" type="number" min="1900" max="2200" value={dateYear} onChange={e=>setDateYear(e.target.value)}/>:<input aria-label="いつ" aria-describedby="work-date-help" type={monthOnly?"month":"date"} value={monthOnly?date.slice(0,7):date} onChange={e=>setDate(e.target.value+(monthOnly?"-01":""))}/>}</label><span id="work-date-help" className="journal-help" style={{marginTop:-12}}>{unknown?"覚えている年だけで残せます。":"以前の作業を残すときは、日付を変えてください。"}</span>
     <label className="journal-check"><input type="checkbox" checked={unknown} onChange={e=>setUnknown(e.target.checked)}/>月日が分からない（年だけ残す）</label>
@@ -967,7 +999,9 @@ function WorkForm({farm,beds,initial,onSave,onClose,onSaveLayout,canSaveLayout,l
     {canSaveLayout&&<div className="journal-actions" style={{marginTop:0}}><button type="button" className="layout-save-button" style={{minHeight:48,maxWidth:"100%",whiteSpace:"normal",overflowWrap:"anywhere"}} onClick={()=>{setLayoutAttempted(true);onSaveLayout();}}>{layoutSaveLabel}</button></div>}
     {layoutAttempted&&<p ref={layoutNoticeRef} tabIndex={-1} role="status" style={{marginBottom:0}}>{layoutSaveError?"この端末に保存できていません。バックアップで記録を残してください。":!canSaveLayout?HISTORY_LABELS.savedNotice:""}</p>}
   </div>}
-  </EditDialog>;
+  </EditDialog>
+  {planning&&<Placement farm={field} index={plantIndex} beds={available} current={current} draft={{}} onBack={()=>setPlanning(false)} onLand={onLand} onPlant={takePlan}/>}
+  </>;
 }
 const SECURITY_LABELS = {heading:"記録を安全に開けませんでした",body:"元の記録は消さずに残しています。まず控えを保存し、使えるバックアップか以前の記録から復旧してください。ブラウザーのデータは消さないでください。",download:"元の記録をファイルに保存",choose:"バックアップを選んで復旧",previous:"以前の記録",restore:"この記録から復旧",count:"畑の数",confirm:"現在の記録を退避して、選んだ記録に置き換えますか？",invalid:"このファイルは安全に読み込めませんでした。元の記録は変更していません。ハタケボで保存した別のバックアップをお試しください。",limit:"ファイルが大きすぎるか、記録の件数が上限を超えています。10MB以下のバックアップを選んでください。元の記録は変更していません。",saveFailed:"復旧用の記録を保存できませんでした。元の記録は置き換えていません。控えを保存し、端末の空き容量とブラウザーの保存設定を確認してください。",busy:"記録を確認しています…",noPrevious:"この端末には、復旧に使える以前の記録が見つかりませんでした。",retry:"もう一度開く"};
 function downloadRecordText(raw,name){
@@ -2536,7 +2570,76 @@ const BedPlanner=(()=>{
 })();
 
 function BedToolStyle(){
-  return <style>{`.history-view .history-nav{margin-bottom:12px}
+  return <style>{`.land-work .bed-choice{margin:9px 0 5px;padding:10px 0 4px;line-height:1.55;font-size:16px;border-block:1px solid #acb9a9;color:#234638;outline-offset:2px}
+.land-work .bed-choice:focus{outline:none}
+.land-work .bc-current,.bc-tip,.land-work .bc-option{display:flex;align-items:center;gap:4px 10px}
+.land-work .bc-current,.bc-tip{flex-wrap:wrap}
+.bc-current strong{min-width:0;flex:1 1 7em}
+.bc-current strong span{font-weight:400}
+.bc-tip{margin-top:8px;padding:11px 12px;background:#e8ede2;border-left:3px solid #49674e;gap:8px}
+.bc-tip>div{flex:1 1 164px;min-width:0}
+.bc-evidence{display:block;font-size:15px;line-height:1.55;color:#385544;font-weight:400;margin:4px 0}
+.bc-evidence span{display:block}
+.land-work button.bc-use,.land-work .bc-option{min-height:44px;padding:8px 13px;font:inherit;font-size:16px;background:#fffcf5;border:1px solid #41624c;color:#234638;cursor:pointer}
+.land-work .bc-use{flex:1 1 115px}
+.land-work button.bc-link,.bt-land button.bc-link{font:inherit;font-size:15px;min-height:44px;text-align:left;cursor:pointer;text-decoration:underline;text-underline-offset:4px;padding:6px 0;border:0;background:none;color:#224735;box-shadow:none}
+.land-work .bc-toggle:before,.bc-info summary:before{content:'▸ ';text-decoration:none;display:inline-block;margin-right:6px}
+.land-work .bc-toggle[aria-expanded=true]:before,.bc-info[open] summary:before{content:'▾ '}
+.land-work .bc-option{display:flex;justify-content:space-between;width:100%;border:none;border-top:1px solid #bfcbbb;padding:10px 4px;text-align:left;background:none}
+.bc-option>span:first-child{min-width:0}
+.land-work .bc-option:hover,.land-work .bc-use:hover{background:#e8efdd}
+.bc-option>span:last-child{font-size:22px}
+.land-work .bc-fold .land-map{width:100%;box-sizing:border-box;padding:10px;margin:4px 0 12px;border:1px solid #c3c9bc;background:#f2efe5}
+.land-work .bc-fold .land-map>svg{width:100%;height:clamp(124px,23vh,208px)}
+.land-work .journal-form .bc-toggle{display:block}
+.land-work .journal-form fieldset .bc-current,.land-work .journal-form fieldset .bc-tip{display:flex}
+.land-work .journal-form .bc-fold p{margin:6px 0 12px}
+.land-work .journal-form .bc-many{margin:0;display:block}
+.land-work .bc-many:after{content:' ›'}
+.land-work .bc-existing{display:block;margin:6px 0}
+.land-work .journal-form fieldset.bc-selected>legend{font-size:15px}
+.land-work .journal-form fieldset.bc-selected{margin:0}
+.land-work .bc-existing:empty{display:none}
+.land-head .land-plan-link{border:none!important;background:none!important;padding:6px 0!important;box-shadow:none!important;line-height:1.5;max-width:100%;display:flex;flex-wrap:wrap;gap:2px 10px;font:inherit;text-align:left;text-decoration:none}
+.land-head .land-plan-link .bc-count{color:#456149;font-size:15px}
+.land-head .land-plan-link b{text-decoration:underline;text-underline-offset:4px;font-weight:500;font-size:16px}
+.land-head .land-plan-link:after{content:none}
+.land-head .land-plan-link b:after{content:' ›'}
+.bc-info{margin:2px 0;font-size:15px}
+.bc-info summary{display:block;line-height:1.6;list-style:none;cursor:pointer;text-decoration:underline;text-underline-offset:4px;min-height:44px;padding:9px 0;box-sizing:border-box}
+.bc-info summary::-webkit-details-marker{display:none}
+.bt-land .land-choice:focus{outline:2px solid #55745e;outline-offset:3px}
+.bt-land .land-choice{scroll-margin:15px}
+.bt-land .bc-actions{display:flex;gap:6px 12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.bt-land .bc-actions button{flex:1 1 130px;width:auto;min-width:0;margin:0}
+.bt-land .bc-actions .land-record{background:#294b3b;color:white;font-weight:600}
+.bt-land .bc-actions button.spot-link{padding:6px 0}
+.bt-land .land-side .bc-tipline{margin:5px 0 0}
+.bt-land .land-side .bc-multi-title{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:3px 14px}
+@container(max-width:690px){
+ .bt-land .bc-results{gap:0}
+ .bt-land .bc-results .land-map>svg{height:clamp(120px,22dvh,181px)}
+ .bt-land .land-side .land-map{margin:6px 0}
+ .bt-land .bc-results .land-choice{padding:12px 0}
+}
+
+.land-work .journal-form fieldset .bc-grid{grid-template-columns:repeat(auto-fit,minmax(min(95px,100%),1fr))!important;max-height:clamp(165px,27dvh,230px)!important;overscroll-behavior:contain}
+.land-work .bc-grid button{font-size:15px;min-width:0;overflow-wrap:anywhere;line-height:1.45}
+.land-work .bc-grid button[aria-pressed=true]{background:#e1ebd9!important;color:#1f4436!important}
+.land-work .bc-grid button[aria-pressed=true]::after{content:'✓';position:absolute;top:3px;right:6px}
+.land-work .bc-grid button{position:relative}
+.land-work .bc-tip>.bc-use{font-weight:600}
+.land-work .bc-tip .bc-evidence span{text-wrap:balance}
+.land-work .bc-fold>.journal-help{display:block;margin:3px 0 8px}
+.land-work .bc-tip .bc-evidence{margin:2px 0 0}
+.land-work .journal-form fieldset:not(.bc-selected) legend{padding-bottom:5px}
+.land-work .bc-current b,.land-work .bc-current strong{overflow-wrap:anywhere}
+.land-work .bc-current span{flex:none}
+.land-work .bed-choice:focus-visible{outline:2px solid #40664c}
+.land-work .bc-fold .land-map>svg{height:clamp(148px,26dvh,238px)}
+.land-work .bc-fold text{font-family:inherit;font-weight:600}
+
+.history-view .history-nav{margin-bottom:12px}
 .history-view .ux-legend{font-size:15px;color:#385540;margin:0 0 10px;text-align:right}
 .ux-legend summary{cursor:pointer;min-height:44px;line-height:44px;text-decoration:underline;text-underline-offset:4px}
 .ux-legend p{text-align:left}
@@ -3728,8 +3831,92 @@ const LAND_TEXT={
   "seePast": "この畝の履歴を見る",
   "candidate": "配置案",
   "why": "選んだ年とその前の2年で、同じ科の野菜と重なる面積の合計が小さくなるように組み合わせています。",
-  "disclaimer": "作付けの記録から分かる範囲です。土や病気の状態を示すものではありません。"
+  "disclaimer": "作付けの記録から分かる範囲です。土や病気の状態を示すものではありません。",
+  "bedPrompt": "畝を選ぶ",
+  "pickFree": "空き畝から選ぶ",
+  "compareBeds": "ほかの空き畝と比べる",
+  "useBed": "{bed}を選ぶ",
+  "undoBed": "元に戻す",
+  "inUse": "いまの野菜",
+  "noFree": "この年の空き畝はありません。",
+  "basis": "選んだ年と前の2年で、同じ科の作付けが重なる面積を比べています。",
+  "mapHint": "図の野菜を押すと、その畝の案を見られます。",
+  "how": "配置の考え方",
+  "emptyCount": "空き畝 {n}本",
+  "chooseMany": "いくつかの野菜を一緒に配置する",
+  "different": "野菜を変更",
+  "checkPlant": "植えた場所",
+  "noMatch": "同じ科の記録なし",
+  "lastHere": "{y}年　{crop}",
+  "compareAll": "空き畝を比べる",
+  "workCrop": "野菜を選ぶ",
+  "sameRecord": "同じ科"
 };
+// Read only the records already present for the year of the form.
+function BedChoice({index,farm,available,current,vid,rid,change,allowCompare}){
+  const t=LAND_TEXT,crop=VM[vid];
+  const [expanded,expand]=useState(false),[undo,setUndo]=useState(null);
+  const line=useRef(null);
+  const reveal=()=>requestAnimationFrame(()=>{
+    const el=line.current;
+    if(el){el.focus({preventScroll:true});el.scrollIntoView({block:'nearest'});}
+  });
+  const bed=available[rid],hasFamily=!!crop.family;
+  const rows=useMemo(()=>Object.values(available).map(r=>{
+    const box=landBox(r,index.cell),growing=extractVid(current[r.id]);
+    const previous=index.events.find(e=>e.crop&&e.year<index.year&&landClip(box,e.box));
+    const known=hasFamily&&index.events.some(e=>e.family&&e.year>=index.year-2&&landClip(box,e.box));
+    const overlap=known?landOverlap(index,r,vid):null;
+    const cost=overlap?overlap.areas.reduce((sum,a)=>sum+a,0):null;
+    return {r,box,growing,previous,known,cost,overlap};
+  }),[available,index,current,vid,hasFamily]);
+  const free=rows.filter(v=>!v.growing),others=free.filter(v=>v.r.id!==rid);
+  const selected=rows.find(v=>v.r.id===rid);
+  const known=free.filter(v=>v.known);
+  const best=known.length?known.reduce((a,b)=>a.cost<=b.cost?a:b):null;
+  // A blank history is not evidence for preferring a particular bed.
+  const tip=!bed&&(free.length===1?free[0]:best&&(best.cost===0||known.length===free.length)?best:null);
+  const pick=next=>{
+    setUndo({before:rid,after:next});change(next);expand(false);
+    reveal();
+  };
+  const revert=()=>{change(undo.before);setUndo(null);expand(false);reveal();};
+  const explain=(v,showUnknown=true)=>{
+    if(!v||(!v.growing&&!v.previous&&!v.known&&(!hasFamily||!showUnknown)))return null;
+    const e=v.previous,old=e&&t.lastHere.replace('{y}',e.year).replace('{crop}',()=>e.name);
+    return <span className="bc-evidence">
+      {v.growing&&<span>{t.inUse} · {VM[v.growing]?.name||v.growing}</span>}
+      {v.cost>0?v.overlap.hits.map((hits,i)=>hits.length>0&&<span key={i}>{landYear(index.year-i)}　{Array.from(new Set(hits.map(h=>h.e.name))).join(' / ')} · {t.sameRecord} · {bedArea(v.overlap.areas[i])}{hits.some(h=>h.e.estimated)&&' · '+t.estimateShort}</span>):
+        <>{old&&<span>{old}{landSize(landClip(v.box,e.box))<landSize(v.box)-.01?' ('+t.part+')':''}{e.estimated?' · '+t.estimateShort:''}</span>}
+        {hasFamily&&(v.known||showUnknown)&&<span>{v.known?t.noMatch:t.unknown}</span>}</>}
+    </span>;
+  };
+  const canBrowse=allowCompare&&(bed?others.length>0:free.length>1);
+  return <div className="bed-choice" ref={line} tabIndex={-1}>
+    <div className="bc-current" role="status">
+      {!crop.custom&&<span aria-hidden="true"><VeggieStamp id={vid} size={31}/></span>}
+      <strong>{crop.name}{bed&&<>　<span>→</span>　{bed.name}</>}</strong>
+      {undo&&undo.after===rid&&<button type="button" className="bc-link" onClick={revert}>{t.undoBed}</button>}
+    </div>
+    {bed&&explain(selected,!!selected?.previous)}
+    {!bed&&tip&&!expanded&&<div className="bc-tip"><div><b>{free.length===1?t.free:t.candidate} · {tip.r.name}</b>{explain(tip,!!tip.previous)}</div>
+      <button type="button" className="bc-use" onClick={()=>pick(tip.r.id)}>{t.useBed.replace('{bed}',()=>tip.r.name)}</button>
+    </div>}
+    {!bed&&!free.length&&<p className="journal-help">{t.noFree}</p>}
+    {canBrowse&&<button type="button" className="bc-link bc-toggle" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{bed?t.compareBeds:tip?t.compareAll:t.pickFree}</button>}
+    {canBrowse&&expanded&&<div className="bc-fold">
+      <div className="journal-help">{t.pick}</div>
+      <LandMap labels farm={farm} rows={rows} current={current} target={rows.indexOf(selected)}
+        onPick={i=>{if(!rows[i].growing&&rows[i].r.id!==rid)pick(rows[i].r.id);}}
+        selectable={v=>!v.growing&&v.r.id!==rid}/>
+      {hasFamily&&<p className="journal-help">{known.length?t.basis:t.unknown}</p>}
+      {others.map(v=><button className="bc-option" type="button" key={v.r.id} onClick={()=>pick(v.r.id)}>
+        <span><strong>{v.r.name}</strong>　{bedArea(landSize(v.box))}{explain(v,known.length>0)}</span><span aria-hidden="true">›</span>
+      </button>)}
+    </div>}
+  </div>;
+}
+
 function landYear(y){return LAND_TEXT.yearLabel.replace('{y}',y);}
 function bedCoverage(box,area){return area<landSize(box)-.01?LAND_TEXT.part:LAND_TEXT.full;}
 function SpotCrop({entry}){
@@ -3812,7 +3999,7 @@ function landBedList(index,beds){
   }
   return rows;
 }
-function LandMap({farm,rows,target,onPick,places=[],current={}}){
+function LandMap({farm,rows,target,onPick,places=[],current={},selectable,labels=false}){
   const size=plotSize(farm),sel=rows[target];
   const assignments=new Map(places.map((v,i)=>[v.rid,i]));
   return <div className="land-map bt-diagram">
@@ -3821,8 +4008,11 @@ function LandMap({farm,rows,target,onPick,places=[],current={}}){
       {rows.filter(v=>v.r).map(({box:a,r},i)=>{
         const existing=extractVid(current[r.id]);
         const w=a.r-a.l,h=a.b-a.t,marked=assignments.has(r.id),dim=Math.min(Math.min(w,h)*.86,Math.max(size.width,size.height)*.16);
-        return <g key={r.id} style={{cursor:onPick?'pointer':'default'}} onClick={()=>onPick&&onPick(i)}>
+        const clickable=onPick&&(!selectable||selectable(rows[i],marked));
+        const font=labels&&!existing?Math.min(Math.max(size.width,size.height)*.068,h*.63,w*.86/Math.max(1,Array.from(r.name||'').length)):0;
+        return <g key={r.id} data-bed={r.id} style={{cursor:clickable?'pointer':'default'}} onClick={()=>clickable&&onPick(i)}>
           <rect x={a.l} y={a.t} width={w} height={h} fill={marked?'#b6caaa':'#cca77e'} stroke={marked?'#244739':'#8f6947'} strokeWidth={marked?2:1} vectorEffect="non-scaling-stroke"/>
+          {font>Math.max(size.width,size.height)*.034&&<text x={a.l+w/2} y={a.t+h/2} fill="#283927" textAnchor="middle" dominantBaseline="central" style={{fontSize:font,pointerEvents:"none"}}>{r.name}</text>}
           {(marked||existing&&VM[existing]&&!VM[existing].custom)&&<VegetableImage id={marked?places[assignments.get(r.id)].vid:existing} size={dim} x={a.l+(w-dim)/2} y={a.t+(h-dim)/2}/>}
         </g>;
       })}
@@ -3900,6 +4090,7 @@ function Placement({farm,index,beds,current,draft,onBack,onPlant,onLand}){
   const [selected,select]=useState(draft.selected||[]);
   const [proposal,setProposal]=useState(draft.proposal||null);
   const [search,searchFor]=useState('');
+  const choiceRefs=useRef({});
   const heading=useRef(null);
   const available=useMemo(()=>seasonalVegetables(VEGGIES,new Date().getMonth()+1).filter(v=>v.family&&cropMatches(v,search)),[search]);
   const hasData=proposal&&free.some(r=>index.events.some(e=>e.family&&e.year>=index.year-2&&landClip(e.box,landBox(r,index.cell))));
@@ -3911,14 +4102,22 @@ function Placement({farm,index,beds,current,draft,onBack,onPlant,onLand}){
     setProposal(proposal.map((v,j)=>j===i?{...v,rid}:v.rid===rid?{...v,rid:old}:v));
   }
   const full=selected.length>=free.length;
+  const mapRows=proposal?landBedList({...index,events:[]},beds):[];
+  function showChoice(i){
+    const node=choiceRefs.current[mapRows[i].r.id];
+    if(node){node.focus({preventScroll:true});node.scrollIntoView({block:'nearest'});}
+  }
   return <BedPanel kind="land" title={t.land} farm={farm} year={index.year} size={plotSize(farm)} onBack={onBack}>
-    <div className="land-layout">
+    <div className={'land-layout'+(proposal?' bc-results':'')}>
       <div className="land-side">
-        <h3 tabIndex={-1} ref={heading}>{proposal?t.free+'　'+free.length:t.choose}</h3>
-        {proposal&&<LandMap farm={farm} rows={landBedList({...index,events:[]},beds)} places={proposal} current={current}/>}
-        {!proposal&&<p className="land-note">{t.rule}</p>}
-        <p className="land-note">{proposal?t.swap:t.limit}</p>{proposal&&hasData&&free.length>1&&<p className="land-note">{t.why}</p>}
-
+        <h3 tabIndex={-1} ref={heading} className="bc-multi-title">{proposal?t.emptyCount.replace('{n}',free.length):t.choose}</h3>
+        {proposal?<><LandMap farm={farm} rows={mapRows} places={proposal} current={current} selectable={(row,marked)=>marked} onPick={showChoice}/>
+          {proposal.length>1&&<p className="land-note bc-tipline">{t.mapHint}</p>}
+          <details className="bc-info"><summary>{t.how}</summary>
+            {hasData&&free.length>1&&<p className="land-note">{t.why}</p>}
+            {free.length>1&&<p className="land-note">{t.swap}</p>}
+            <p className="land-note">{t.advice}</p></details></>:<>
+          <p className="land-note">{t.limit}</p><p className="land-note">{t.basis}</p></>}
       </div>
       {!proposal?<div>
         <label className="land-search"><input type="search" aria-label={t.find} placeholder={t.find} value={search} onChange={e=>searchFor(e.target.value)}/></label>
@@ -3936,18 +4135,18 @@ function Placement({farm,index,beds,current,draft,onBack,onPlant,onLand}){
         {proposal.map(({vid,rid},i)=>{
           const bed=beds[rid];
 
-          return <div key={vid} className="land-choice">
+          return <div key={vid} ref={el=>{choiceRefs.current[rid]=el;}} tabIndex={-1} role="group" aria-label={VM[vid].name+" · "+bed.name} className="land-choice">
             <div className="land-choice-head"><VeggieStamp id={vid} size={32}/><strong>{VM[vid].name}</strong></div>
             <select aria-label={VM[vid].name+' · '+t.change} value={rid} disabled={free.length===1} onChange={e=>swap(i,e.target.value)}>
               {free.map(r=><option key={r.id} value={r.id}>{r.name}　{bedArea(landSize(landBox(r,index.cell)))}</option>)}
             </select>
 
             <PlacementEvidence index={index} bed={bed} vid={vid}/>
-            <button type="button" aria-haspopup="dialog" className="spot-link" aria-label={VM[vid].name+' · '+bed.name+' · '+t.seePast} onClick={()=>onLand(rid,vid)}>{t.seePast}</button>
-            <button type="button" className="land-record" onClick={()=>onPlant({selected,proposal},vid,rid)}>{t.plant}　›</button>
+            <div className="bc-actions"><button type="button" aria-haspopup="dialog" className="spot-link" aria-label={VM[vid].name+' · '+bed.name+' · '+t.seePast} onClick={()=>onLand(rid,vid)}>{t.seePast}</button>
+            <button type="button" className="land-record" onClick={()=>onPlant({selected,proposal},vid,rid)}>{t.plant}　›</button></div>
           </div>;
         })}
-        <p className="land-note">{t.advice}</p><div className="land-filters"><button type="button" onClick={()=>change(null)}>{t.back}</button><button type="button" onClick={suggest}>{t.reset}</button></div>
+        <div className="land-filters"><button type="button" onClick={()=>change(null)}>{t.back}</button><button type="button" onClick={suggest}>{t.reset}</button></div>
       </div>}
     </div>
   </BedPanel>;
@@ -4026,10 +4225,12 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
   const land=useMemo(()=>landIndex(rawFarm,ridges[fid]||{},timeline,soil[fid],year),[rawFarm,fid,ridges,timeline,soil,year]);
   const [landView,setLandView]=useState(null);
   const [placement,setPlacement]=useState(null);
-  const availableForPlan=Object.values(farmRidges).some(b=>!extractVid(farmPlant[b.id]));
+  const freeBedCount=Object.values(farmRidges).filter(b=>!extractVid(farmPlant[b.id])).length;
+  const availableForPlan=freeBedCount>0;
   function finishProposal(entry){
     if(!placement)return;
-    const rest=placement.proposal.filter(item=>item.rid!==entry.rid&&item.vid!==entry.vid);
+    const chosen=placement.proposal.find(item=>item.vid===entry.vid)||placement.proposal.find(item=>item.vid===workDraft.suggestedVid);
+    const rest=placement.proposal.filter(item=>item!==chosen).map(item=>item.rid===entry.rid&&chosen?{...item,rid:chosen.rid}:item);
     setPlacement(rest.length&&entry.year===year?{selected:rest.map(item=>item.vid),proposal:rest,saved:entry.vid}:null);
   }
   function openWork(rid,kind){closeSheet();setWorkDraft({rid:rid||null,kind:kind||"fertilizer",year});}
@@ -4644,7 +4845,7 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
             {ridgeCount > 0 && (
               <div className="ledger-list" style={{marginTop:20,maxWidth:500}}>
                 <div className="land-head"><SectionTitle>畝一覧</SectionTitle>
-                  {!editMode&&availableForPlan&&<button type="button" className="land-link land-plan-link" aria-label={LAND_TEXT.open} onClick={()=>setPlacement({})}>{LAND_TEXT.open}</button>}
+                  {!editMode&&availableForPlan&&<button type="button" className="land-link land-plan-link" aria-label={LAND_TEXT.open} onClick={()=>setPlacement({})}><span className="bc-count">{LAND_TEXT.emptyCount.replace("{n}",freeBedCount)}</span><b>{LAND_TEXT.open}</b></button>}
                 </div>
                 {Object.values(farmRidges).map(function(ridge){
                   const pl=gp(ridge.id);
@@ -4736,7 +4937,8 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
         />
       )}
 
-      {workDraft&&<WorkForm farm={rawFarm} beds={ridges[fid]||{}} initial={workDraft} onSave={saveWork} onClose={()=>setWorkDraft(null)} onSaveLayout={saveSnapshot} canSaveLayout={!hasSavedLayout||saveError} layoutSaveError={saveError} layoutSaveLabel={year===cy?HISTORY_LABELS.save:HISTORY_LABELS.pastSave.replace("{year}",year)}/> }
+      {workDraft&&<WorkForm index={land} timeline={timeline} legacy={soil[fid]} byYear={plantings[fid]} onLand={(initial,candidate)=>setLandView({initial,candidate})}
+        onPlan={(next,vid,rid)=>{setPlacement(next);setWorkDraft({...workDraft,kind:"plant",suggestedVid:vid,rid});}} farm={rawFarm} beds={ridges[fid]||{}} initial={workDraft} onSave={saveWork} onClose={()=>setWorkDraft(null)} onSaveLayout={saveSnapshot} canSaveLayout={!hasSavedLayout||saveError} layoutSaveError={saveError} layoutSaveLabel={year===cy?HISTORY_LABELS.save:HISTORY_LABELS.pastSave.replace("{year}",year)}/> }
       {selRid && selRidgeObj && (
         <RidgeSheet key={selRid} land={land}
           editable={editMode} entries={timeline.filter(e=>entryAtBed(e,selRid,ridges[fid]||{}))} onRecord={kind=>openWork(selRid,kind)} onEditEntry={e=>{closeSheet();setWorkDraft(e);}} onRemoveEntry={removeWork}
