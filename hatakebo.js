@@ -192,6 +192,25 @@ function LedgerStyle(){return <style>{`
   .faq-content,.faq-footer{background:${C.paper};border:1px solid ${C.inkLine};width:calc(100% - 24px);margin:12px auto;padding:16px}
   .setup-paper{background:${C.paper};border:1px solid ${C.inkLine};max-width:520px;width:calc(100% - 24px);margin:16px auto;padding:24px 20px}
   @media(max-width:800px){.ledger-app{padding:0 8px!important}.ledger-header{padding:0 12px 4px}.ledger-paper-section{padding:12px}.ledger-status{padding:8px 12px!important}.ledger-app .ledger-bottom{padding:10px 12px!important}.setup-paper{padding:20px 16px}}
+  .ux-word{display:inline-block;max-width:100%;overflow-wrap:anywhere}
+  .ledger-compact .ledger-backup>span{display:none}
+  html .ledger-app.ledger-compact .ledger-backup{padding:6px 0!important}
+  .ledger-compact .ledger-backup button{width:100%;min-height:44px;letter-spacing:0!important}
+  .ledger-tight .ledger-brand{padding:6px 0;gap:3px;flex-wrap:wrap}
+  .ledger-tight .ledger-farms button{padding-inline:6px!important;letter-spacing:0!important}
+  .ledger-tight .ledger-navrow{row-gap:4px!important;padding-block:5px!important}
+  html .ledger-app.ledger-tight .ledger-bottom{padding:7px 8px!important}
+  html .ledger-tight .ledger-bottom .journal-toolbar{gap:5px}
+  html .ledger-tight .ledger-bottom .journal-toolbar button{padding:8px 4px;letter-spacing:0;flex:1 1 0;line-height:1.4}
+  html .ledger-tight .ledger-bottom .journal-toolbar button:first-child:nth-last-of-type(2){flex:1.4}
+  html .ledger-tight .ledger-bottom .journal-toolbar button:nth-of-type(3){flex:1}
+  .ledger-tight .ledger-maphead{gap:4px 8px!important;flex-wrap:wrap}
+  .ledger-compact .ledger-maphead{flex-wrap:wrap}
+  .journal-form label textarea{min-height:100px}
+  button:disabled{cursor:default}
+  .ledger-tight .ledger-mapzoom>span:first-child{max-width:calc(100% - 153px);line-height:1.3;letter-spacing:0!important;overflow-wrap:anywhere}
+  .ux-cells button:focus-visible{outline:3px solid #dd892e!important;box-shadow:inset 0 0 0 1px #fff}
+  .ledger-tight .ledger-bottom .action-notice span{overflow-wrap:anywhere}
 `}</style>}
 
 /* ══════════════════════════════════════
@@ -464,7 +483,14 @@ function landIndex(farm,beds,entries,legacy,year){
     if(!recent.has(e.family))recent.set(e.family,[[],[],[]]);
     recent.get(e.family)[year-e.year].push(e);
   }
-  return {events,unknown,recent,year,cell:unit(year)};
+  const previous=new Map(),finished=new Set(),used=new Set();
+  for(const e of entries){
+    if(e.year===year&&e.rid&&(e.source==="crop"||e.kind==="end"))used.add(e.rid);
+    if(e.year===year-1&&e.shownOnMap)previous.set(e.rid,e);
+    if(e.year===year&&e.rid&&e.kind==="end")finished.add(e.rid);
+  }
+  for(const id of used)previous.delete(id);
+  return {events,unknown,recent,year,cell:unit(year),previous,finished};
 }
 function landOverlap(index,bed,vid,record){
   const now=landBox(bed,index.cell);
@@ -507,6 +533,16 @@ function matchLand(cost){
   for(let j=1;j<=m;j++)if(p[j])result[p[j]-1]=j-1;
   return result;
 }
+function winterLabel(index,id){
+  const last=index.previous?.get(id);
+  return last?[cropDate(last.year,last.month),last.name,UX.noEnd].join(" · "):"";
+}
+function candidateCosts(index,free){
+  return free.map(b=>{
+    const box=landBox(b,index.cell);
+    return {prior:index.previous?.has(b.id),known:index.events.some(e=>e.family&&e.year>=index.year-2&&landClip(e.box,box))};
+  });
+}
 function landPlan(index,free,selected){
   const cache=new Map();
   const matrix=selected.map(vid=>{
@@ -514,7 +550,12 @@ function landPlan(index,free,selected){
     if(!cache.has(family))cache.set(family,free.map(bed=>landOverlap(index,bed,vid)));
     return cache.get(family);
   });
-  const picks=matchLand(matrix.map(row=>row.map(a=>Math.round(a.areas.reduce((s,n)=>s+n,0)*1e6))));
+  // Prefer an unoccupied bed. Within that set minimise overlap, then prefer known history.
+  const flags=candidateCosts(index,free);
+  const cost=matrix.map(row=>row.map(a=>Math.round(a.areas.reduce((s,n)=>s+n,0)*1e6)));
+  const peak=cost.reduce((m,row)=>row.reduce((a,b)=>Math.max(a,b),m),0);
+  const n=selected.length+1;
+  const picks=matchLand(cost.map(row=>row.map((v,i)=>v+(flags[i].known?0:1/n)+(flags[i].prior?(peak+1)*n:0))));
   return picks.map((j,i)=>({vid:selected[i],rid:free[j].id,overlap:matrix[i][j]}));
 }
 
@@ -544,9 +585,9 @@ function SectionTitle({ children }) {
     </div>
   );
 }
-function InkBtn({ children, onClick, primary }) {
+function InkBtn({ children, onClick, primary,disabled=false }) {
   return (
-    <button onClick={onClick} style={{
+    <button disabled={disabled} onClick={onClick} style={{
       background: primary ? C.ink : "transparent",
       color: primary ? C.paper : C.ink,
       border: "1.5px solid " + C.ink,
@@ -631,7 +672,7 @@ function GridPreview({ rows, cols, grid, size, gap }) {
 function saveWithRecovery(current,history) {
   var kept=history.slice(-5);
   for(;;){
-    try {const raw=JSON.stringify({...current,recovery:kept});localStorage.setItem("hatakebo_data",raw);return {saved:true,history:kept,raw};}
+    try {const raw=JSON.stringify({_write:writeTag(),...current,recovery:kept});localStorage.setItem("hatakebo_data",raw);return {saved:true,history:kept,raw};}
     catch(e){if(!kept.length)return {saved:false,history:history};kept.shift();}
   }
 }
@@ -682,7 +723,7 @@ function landTimeline(farm,beds,plantings) {
     const hasMapBed=bed&&(!bed.addedFrom||bed.addedFrom<=Number(yr))&&(!bed.deletedFrom||bed.deletedFrom>Number(yr));
     past.concat(rec.vid?[rec]:[]).forEach((p,i)=>{
       if(!p.vid)return;
-      entries.push({id:"crop-"+yr+"-"+rid+"-"+i,source:"crop",kind:"plant",vid:p.vid,rid,year:Number(yr),plantingSource:raw,plantingIndex:i,shownOnMap:!!hasMapBed&&i===past.length,month:p.month||null,day:p.day||null,name:(VM[p.vid]||{}).name||p.vid,note:p.note||"",place:p.place||(beds[rid]?geometryAt(beds[rid],Number(yr)).name:"以前の畝"),geometry:p.geometry||null});
+      entries.push({id:"crop-"+yr+"-"+rid+"-"+i,source:"crop",continued:!!p.continued,kind:"plant",vid:p.vid,rid,year:Number(yr),plantingSource:raw,plantingIndex:i,shownOnMap:!!hasMapBed&&i===past.length,month:p.month||null,day:p.day||null,name:(VM[p.vid]||{}).name||p.vid,note:p.note||"",place:p.place||(beds[rid]?geometryAt(beds[rid],Number(yr)).name:"以前の畝"),geometry:p.geometry||null});
     });
   }));
   return entries.sort((a,b)=>(b.year||0)-(a.year||0)||(b.month||0)-(a.month||0)||(b.day||0)-(a.day||0)||(b.createdAt||0)-(a.createdAt||0));
@@ -725,9 +766,10 @@ function entryAtBed(entry,rid,beds){
   }
   return false;
 }
-function appendPlanting(old,incoming){
+function appendPlanting(old,incoming,historyOnly=false){
   var rec=typeof old==="string"?{vid:old}:old;
   var past=rec&&rec.past?rec.past.slice():[];
+  if(historyOnly)return {...(rec||{vid:null}),past:past.concat(incoming)};
   if(rec&&rec.vid&&rec.month&&incoming.month&&rec.month*32+(rec.day||0)>incoming.month*32+(incoming.day||0))return {...rec,past:past.concat(incoming)};
   if(rec&&rec.vid){var prior={...rec};delete prior.past;past.push(prior);}
   return {...incoming,past};
@@ -763,7 +805,7 @@ function WorkTimeline({entries,onEdit,onRemove,limit}) {
   if(!entries.length)return <p className="journal-empty">まだ記録はありません。覚えている作業から、少しずつ残せます。</p>;
   return <div className="work-timeline">{entries.slice(0,limit||count).map(e=><article key={e.id}>
     <div className="work-date">{entryDate(e)} · {e.place||"畑全体"}</div>
-    <strong>{WORK_TYPES[e.kind]||"作業"}{e.name?"："+e.name:""}</strong>
+    <strong>{e.continued?UX.continued:WORK_TYPES[e.kind]||"作業"}{e.name?"："+e.name:""}</strong>
     {e.amount&&<div>量：{e.amount}</div>}{e.note&&<p style={{whiteSpace:"pre-wrap"}}>{e.note}</p>}
     {onRemove&&<div className="journal-actions">{removing===e.id?
       <><span>{HISTORY_LABELS.deleteRecord}{e.shownOnMap?" "+HISTORY_LABELS.deleteCurrentPlanting:""}</span>
@@ -835,7 +877,7 @@ function historyGroups(allBeds, entries, year) {
   });
   return groups;
 }
-function historyEventTitle(e){return (WORK_TYPES[e.kind]||DIARY_LABELS.note)+(e.name?' · '+e.name:'');}
+function historyEventTitle(e){return (e.continued?UX.continued:WORK_TYPES[e.kind]||DIARY_LABELS.note)+(e.name?' · '+e.name:'');}
 function historyEventColor(e){return e.kind==='plant'?'#438063':e.kind==='harvest'?'#b66649':/^(fertilizer|green)/.test(e.kind)?'#aa812c':e.kind==='end'?'#73766c':'#547c9b';}
 function HistoryStyle(){return <style>{`
   .history-view{font-family:${SANS};font-size:18px;line-height:1.7;color:#263e32;min-width:0;padding-top:16px;overflow-wrap:anywhere;user-select:text}
@@ -923,7 +965,34 @@ function HistoryView({land,active,onLand,allBeds,entries,year,view,onView,snapsh
   </div>;
 }
 
-function WorkForm({farm,beds,initial,index,timeline,legacy,byYear,onPlan,onLand,onSave,onClose,onSaveLayout,canSaveLayout,layoutSaveLabel,layoutSaveError}) {
+// Share a single browser entry when one sheet replaces another (plan → record).
+const panelStack=[];
+let closingMarker=null;
+function usePanelHistory(close){
+  const handler=useRef(close);handler.current=close;
+  React.useLayoutEffect(()=>{
+    const marker="panel-"+Date.now()+"-"+Math.random();
+    const state={...history.state,bedTool:marker};
+    if(closingMarker&&history.state?.bedTool===closingMarker)history.replaceState(state,"");
+    else history.pushState(state,"");
+    closingMarker=null;
+    panelStack.push(marker);
+    function back(){
+      if(panelStack.at(-1)!==marker||history.state?.bedTool===marker)return;
+      if(handler.current()===false)history.pushState(state,"");
+    }
+    window.addEventListener("popstate",back);
+    return ()=>{
+      window.removeEventListener("popstate",back);
+      panelStack.splice(panelStack.indexOf(marker),1);
+      if(history.state?.bedTool===marker){
+        closingMarker=marker;
+        queueMicrotask(()=>{if(closingMarker===marker&&history.state?.bedTool===marker){closingMarker=null;history.back();}});
+      }
+    };
+  },[]);
+}
+function WorkForm({writing,multiple,farm,beds,initial,index,timeline,legacy,byYear,onPlan,onLand,onSave,onClose,onSaveLayout,canSaveLayout,layoutSaveLabel,layoutSaveError}) {
   const [layoutAttempted,setLayoutAttempted]=useState(false);
   const layoutNoticeRef=useRef(null);
   useEffect(()=>{if(layoutAttempted&&!canSaveLayout&&layoutNoticeRef.current)layoutNoticeRef.current.focus({preventScroll:true});},[layoutAttempted,canSaveLayout]);
@@ -938,10 +1007,25 @@ function WorkForm({farm,beds,initial,index,timeline,legacy,byYear,onPlan,onLand,
   const [amount,setAmount]=useState(initial.amount||"");
   const [note,setNote]=useState(initial.note||"");
   const [unknown,setUnknown]=useState((!!initial.id&&!initial.month)||(!!initial.year&&initial.year!==new Date().getFullYear()&&!initial.month));
-  const [date,setDate]=useState(initial.year&&initial.month?initial.year+"-"+String(initial.month).padStart(2,"0")+"-"+String(initial.day||1).padStart(2,"0"):localDate());
+  const [date,setDate]=useState(initial.year&&initial.month?initial.year+"-"+String(initial.month).padStart(2,"0")+"-"+String(initial.day||1).padStart(2,"0"):unknown?"":localDate());
   const [dateYear,setDateYear]=useState(String(initial.year||new Date().getFullYear()));
   const [error,setError]=useState("");
-  var yr=unknown?Number(dateYear):Number(date.slice(0,4));
+  const [ambiguous,ask]=useState(null);
+  var yr=Number(unknown||!date?dateYear:date.slice(0,4));
+  const values=JSON.stringify([kind,rid,vid,name,note,amount,date,dateYear,monthOnly,unknown]);
+  const original=useRef(values),changed=original.current!==values;
+  function requestClose(){if(changed&&!confirm(UX.discard))return false;onClose();return true;}
+  usePanelHistory(requestClose);
+  useEffect(()=>{
+    if(!changed)return;
+    function leave(e){e.preventDefault();e.returnValue="";}
+    window.addEventListener("beforeunload",leave);return ()=>window.removeEventListener("beforeunload",leave);
+  },[changed]);
+  function toggleYear(checked){
+    if(checked&&date)setDateYear(date.slice(0,4));
+    if(!checked&&date.slice(0,4)!==dateYear)setDate("");
+    setUnknown(checked);setError("");
+  }
   const pickCrop=(id,el)=>{
     setVid(id);setError("");
     if(!rid)requestAnimationFrame(()=>{
@@ -966,14 +1050,29 @@ function WorkForm({farm,beds,initial,index,timeline,legacy,byYear,onPlan,onLand,
     requestAnimationFrame(()=>{const form=document.querySelector(".land-work");if(form){form.scrollTop=0;form.querySelector("select")?.focus({preventScroll:true});}});
     onPlan(next,chosen,id);
   }
-  function submit(e){e.preventDefault();
+  function submit(e,decision){e.preventDefault();if(writing)return;
     if(!Number.isInteger(yr)||yr<1900||yr>2200||(!unknown&&!/^\d{4}-\d{2}-\d{2}$/.test(date))){setError("日付または年を確認してください。");return;}
     if(rid&&rid!=="__legacy_place__"&&!available[rid]&&!(initial.id&&initial.rid===rid)){setError("この年に記録する畝を選んでください。畑全体も選べます。");return;}
     if(kind==="plant"&&(!rid||!VM[vid]||!VM[vid].name.trim())){setError("野菜を植えた畝と、野菜を選んでください。");return;}
+    if(kind==="note"&&!note.trim()&&!(initial.amount&&amount.trim())){setError(UX.emptyMemo);e.currentTarget.querySelector("textarea")?.focus();return;}
     var d=unknown?[yr,null,null]:date.split("-").map(Number);if(monthOnly&&!unknown)d[2]=null;
-    onSave({id:initial.id||"work_"+Date.now()+"_"+Math.random().toString(36).slice(2,7),kind:isWeeding?"note":kind,...(isWeeding?{activity:"weed"}:{}),rid:rid==="__legacy_place__"?null:rid||null,year:d[0],month:d[1],day:d[2],name:isWeeding?WORK_TYPES.weed:name.trim(),vid:isWeeding?"":vid,amount:isWeeding?"":amount.trim(),note:note.trim(),createdAt:initial.createdAt||Date.now(),place:rid==="__legacy_place__"?initial.place:available[rid]?available[rid].name:initial.id&&initial.rid===rid?initial.place:"畑全体",geometry:initial.id&&initial.rid===rid&&initial.year===yr&&initial.geometry?initial.geometry:available[rid]?Object.fromEntries(BED_GEOMETRY.map(k=>[k,available[rid][k]])):initial.id&&(initial.rid===rid||rid==="__legacy_place__")?initial.geometry||null:null});
+    let historyOnly=false;
+    if(kind==="plant"){
+      const crop=current[rid],active=extractVid(crop);
+      const ends=(farm.journal||[]).filter(e=>e.kind==="end"&&e.rid===rid&&e.year===yr);
+      const compare=e=>!d[1]||!e.month?null:d[1]!==e.month?d[1]-e.month:!d[2]||!e.day?null:d[2]-e.day;
+      const dates=ends.map(compare);
+      if(active)dates.push(compare(crop));
+      historyOnly=dates.some(n=>n<0);
+      if(!historyOnly&&dates.includes(null)){
+        if(decision===undefined){ask(values);return;}
+        historyOnly=decision;
+      }
+    }
+    onSave({historyOnly,id:initial.id||"work_"+Date.now()+"_"+Math.random().toString(36).slice(2,7),kind:isWeeding?"note":kind,...(isWeeding?{activity:"weed"}:{}),rid:rid==="__legacy_place__"?null:rid||null,year:d[0],month:d[1],day:d[2],name:isWeeding?WORK_TYPES.weed:kind==="note"&&!initial.id?"":name.trim(),vid:isWeeding||kind!=="plant"&&!initial.id?"":vid,amount:isWeeding||kind==="note"&&!initial.amount?"":amount.trim(),note:note.trim(),createdAt:initial.createdAt||Date.now(),place:rid==="__legacy_place__"?initial.place:available[rid]?available[rid].name:initial.id&&initial.rid===rid?initial.place:"畑全体",geometry:initial.id&&initial.rid===rid&&initial.year===yr&&initial.geometry?initial.geometry:available[rid]?Object.fromEntries(BED_GEOMETRY.map(k=>[k,available[rid][k]])):initial.id&&(initial.rid===rid||rid==="__legacy_place__")?initial.geometry||null:null});
   }
-  return <><EditDialog title={initial.id?"作業の記録を訂正":"作業を記録"} onClose={onClose} compactClose><form className="journal-form" onSubmit={submit}>
+  return <><EditDialog title={initial.id?"作業の記録を訂正":"作業を記録"} onClose={requestClose} compactClose><form className="journal-form" onSubmit={submit}>
+    {multiple&&<strong style={{overflowWrap:"anywhere"}}>{farm.name}</strong>}
     <label>どこで<select value={rid} onChange={e=>{chooseBed(e.target.value);bumpChoice(v=>v+1);}}><option value="">{kind==="plant"?LAND_TEXT.bedPrompt:"畑全体"}</option>{legacyPlace&&<option value="__legacy_place__">{initial.place}</option>}{Object.values(available).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}{initial.id&&rid&&rid!=="__legacy_place__"&&!available[rid]&&<option value={rid}>{initial.place}（以前の畝）</option>}</select></label>
     <label>何をした<select value={kind.startsWith("green")?"green":kind} onChange={e=>setKind(e.target.value)}>{Object.entries(WORK_TYPES).filter(([k])=>!["greenSow","greenCut","greenMix"].includes(k)&&(k!=="end"||initial.kind==="end")&&(k!=="plant"||!initial.id)).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
     {kind.startsWith("green")&&kind!=="green"&&<span className="journal-help" style={{marginTop:-12}}>{WORK_TYPES[kind]}</span>}
@@ -986,18 +1085,19 @@ function WorkForm({farm,beds,initial,index,timeline,legacy,byYear,onPlan,onLand,
       {concise&&<button type="button" className="bc-link" onClick={()=>setEditChoice(true)}>{LAND_TEXT.different}</button>}
       {many&&<button type="button" className="bc-link bc-many" aria-haspopup="dialog" onClick={()=>setPlanning(true)}>{LAND_TEXT.chooseMany}</button>}
       {rid&&extractVid(current[rid])&&<span className="journal-help bc-existing">前の野菜がある場合は、履歴に残して植え替えます。</span>}
-    </fieldset>:kind!=="note"&&!isWeeding&&<label>{kind==="fertilizer"?"肥料・堆肥の名前（任意）":kind.startsWith("green")?"緑肥の名前（任意）":"野菜の名前（任意）"}<input value={name} maxLength={80} onChange={e=>setName(e.target.value)} placeholder={kind==="fertilizer"?"例：牛ふん堆肥":kind.startsWith("green")?"例：エンバク":"分かる範囲で"}/></label>}
+    </fieldset>:kind==="note"?<label>メモ<textarea aria-label="メモ" maxLength={1000} rows={4} value={note} onChange={e=>{setNote(e.target.value);setError("");}} placeholder="覚えておきたいこと"/></label>:!isWeeding&&<label>{kind==="fertilizer"?"肥料・堆肥の名前（任意）":kind.startsWith("green")?"緑肥の名前（任意）":"野菜の名前（任意）"}<input value={name} maxLength={80} onChange={e=>setName(e.target.value)} placeholder={kind==="fertilizer"?"例：牛ふん堆肥":kind.startsWith("green")?"例：エンバク":"分かる範囲で"}/></label>}
     {kind==="plant"&&!concise&&<CustomCropInput value={vid} onChange={setVid}/>}
     {kind==="plant"&&!Object.keys(available).length&&<p className="journal-help">この年には畝がありません。「畑のようす」で畝を作るか、畝がある年を選んでください。</p>}
-    <label>いつ{unknown?<input aria-label="作業した年" aria-describedby="work-date-help" type="number" min="1900" max="2200" value={dateYear} onChange={e=>setDateYear(e.target.value)}/>:<input aria-label="いつ" aria-describedby="work-date-help" type={monthOnly?"month":"date"} value={monthOnly?date.slice(0,7):date} onChange={e=>setDate(e.target.value+(monthOnly?"-01":""))}/>}</label><span id="work-date-help" className="journal-help" style={{marginTop:-12}}>{unknown?"覚えている年だけで残せます。":"以前の作業を残すときは、日付を変えてください。"}</span>
-    <label className="journal-check"><input type="checkbox" checked={unknown} onChange={e=>setUnknown(e.target.checked)}/>月日が分からない（年だけ残す）</label>
+    <label>いつ{!unknown&&!date&&validYear&&" · "+landYear(yr)}{unknown?<input aria-label="作業した年" aria-describedby="work-date-help" type="number" min="1900" max="2200" value={dateYear} onChange={e=>setDateYear(e.target.value)}/>:<input aria-label="いつ" aria-describedby="work-date-help" type={monthOnly?"month":"date"} value={monthOnly?date.slice(0,7):date} onChange={e=>{const v=e.target.value;if(v)setDateYear(v.slice(0,4));setDate(v&&v+(monthOnly?"-01":""));setError("");}}/>}</label><span id="work-date-help" className="journal-help" style={{marginTop:-12}}>{unknown?"覚えている年だけで残せます。":"以前の作業を残すときは、日付を変えてください。"}</span>
+    <label className="journal-check"><input type="checkbox" checked={unknown} onChange={e=>toggleYear(e.target.checked)}/>月日が分からない（年だけ残す）</label>
+    {validYear&&yr!==index.year&&<strong role="status">{UX.saveYear.replace("{y}",yr)}</strong>}
     {!!initial.id&&!!initial.month&&!initial.day&&!unknown&&<label className="journal-check"><input type="checkbox" checked={monthOnly} onChange={e=>setMonthOnly(e.target.checked)}/>{DIARY_LABELS.unknownDay}</label>}
-    <details open={!!initial.amount||!!initial.note}><summary>{isWeeding?"メモを追加（任意）":"量・メモを追加（任意）"}</summary>{!isWeeding&&<label>量<input maxLength={80} value={amount} onChange={e=>setAmount(e.target.value)} placeholder="例：ひと袋、ひと握り、500g"/></label>}<label>メモ<textarea aria-label="メモ" maxLength={1000} rows={3} value={note} onChange={e=>setNote(e.target.value)} placeholder="覚えておきたいこと"/></label></details>
-    {error&&<p role="alert">{error}</p>}<div className="journal-actions"><button className="journal-primary" type="submit">{initial.id?"訂正を保存":"記録を残す"}</button></div>
+    {kind==="note"?(initial.amount?<label>量<input maxLength={80} value={amount} onChange={e=>setAmount(e.target.value)}/></label>:null):(<details open={!!initial.amount||!!initial.note}><summary>{isWeeding?"メモを追加（任意）":"量・メモを追加（任意）"}</summary>{!isWeeding&&<label>量<input maxLength={80} value={amount} onChange={e=>setAmount(e.target.value)} placeholder="例：ひと袋、ひと握り、500g"/></label>}<label>メモ<textarea aria-label="メモ" maxLength={1000} rows={3} value={note} onChange={e=>setNote(e.target.value)} placeholder="覚えておきたいこと"/></label></details>)}
+    {error&&<p role="alert">{error}</p>}{kind==="plant"&&ambiguous===values?<div><p role="status">{UX.historyOnly}</p><div className="journal-actions"><button type="button" onClick={e=>submit(e,true)}>{UX.only}</button><button type="button" onClick={e=>submit(e,false)}>{UX.map}</button></div></div>:<div className="journal-actions"><button disabled={writing} className="journal-primary" type="submit">{initial.id?"訂正を保存":"記録を残す"}</button></div>}
   </form>
   {!initial.id&&onSaveLayout&&(canSaveLayout||layoutAttempted)&&<div className="work-layout-save" style={{borderTop:"1px solid "+C.inkLine,marginTop:24,paddingTop:16}}>
     {canSaveLayout&&<div className="journal-actions" style={{marginTop:0}}><button type="button" className="layout-save-button" style={{minHeight:48,maxWidth:"100%",whiteSpace:"normal",overflowWrap:"anywhere"}} onClick={()=>{setLayoutAttempted(true);onSaveLayout();}}>{layoutSaveLabel}</button></div>}
-    {layoutAttempted&&<p ref={layoutNoticeRef} tabIndex={-1} role="status" style={{marginBottom:0}}>{layoutSaveError?"この端末に保存できていません。バックアップで記録を残してください。":!canSaveLayout?HISTORY_LABELS.savedNotice:""}</p>}
+    {layoutAttempted&&!writing&&<p ref={layoutNoticeRef} tabIndex={-1} role="status" style={{marginBottom:0}}>{layoutSaveError?"この端末に保存できていません。バックアップで記録を残してください。":!canSaveLayout?HISTORY_LABELS.savedNotice:""}</p>}
   </div>}
   </EditDialog>
   {planning&&<Placement farm={field} index={plantIndex} beds={available} current={current} draft={{}} onBack={()=>setPlanning(false)} onLand={onLand} onPlant={takePlan}/>}
@@ -1008,6 +1108,86 @@ function downloadRecordText(raw,name){
   const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function recordStorage(){try{return window.localStorage;}catch(e){return {getItem(){throw Error("storage");},setItem(){throw Error("storage");}};}}
+// Keep the exact revision that produced the in-memory records. Opening a tab is read-only.
+function readLedger(){
+  let revision;
+  const loaded=window.HatakeboRecordSafety.load({getItem(k){return revision=recordStorage().getItem(k);}});
+  return {...loaded,revision};
+}
+// Chrome can deliver a storage event *after* another tab obtains the web lock.
+// A single opaque receipt in IndexedDB lets the new writer wait until its
+// localStorage view has caught up. No garden data goes into this database.
+let receiptConnection;
+function receiptDB(){
+  if(!receiptConnection)receiptConnection=new Promise((resolve,reject)=>{
+    const request=indexedDB.open("hatakebo-write-order",1);
+    request.onupgradeneeded=()=>request.result.createObjectStore("receipt");
+    request.onerror=request.onblocked=()=>reject(Error("storage"));
+    request.onsuccess=()=>{
+      const db=request.result;
+      db.onversionchange=()=>{db.close();receiptConnection=null;};
+      db.onclose=()=>{receiptConnection=null;};
+      resolve(db);
+    };
+  });
+  return receiptConnection;
+}
+function writeTag(){return Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);}
+function tagOf(raw){return raw?.startsWith('{"_write":')?raw.split('"',5)[3]:"";}
+function receiptTurn(db,action){
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("receipt","readwrite"),store=tx.objectStore("receipt"),get=store.get(1);
+    let ran=false,value;
+    tx.oncomplete=()=>resolve({ran,value});
+    tx.onabort=()=>ran?resolve({ran,value}):reject(tx.error||Error("storage"));
+    get.onsuccess=()=>{
+      try{
+        const raw=localStorage.getItem("hatakebo_data"),last=get.result;
+        // A previous release or a cleared browser can leave an unrelated receipt.
+        if(last&&last.tag!==tagOf(raw)&&Math.abs(Date.now()-last.at)<5000)return;
+        value=action();ran=true;
+        const now=localStorage.getItem("hatakebo_data");
+        if(raw!==now)store.put({tag:tagOf(now),at:Date.now()},1);
+      }catch(e){reject(e);}
+    };
+  });
+}
+async function ledgerWrite(action){
+  async function write(){
+    let db;
+    try{db=await receiptDB();}catch{
+      // Some private contexts only allow localStorage. Keep the web lock
+      // across the next notification turn in those browsers.
+      const value=action();await new Promise(done=>setTimeout(done,32));return value;
+    }
+    for(let attempt=0;attempt<30;attempt++){
+      const turn=await receiptTurn(db,action);
+      if(turn.ran)return turn.value;
+      await new Promise(done=>setTimeout(done,12));
+    }
+    throw Error("stale");
+  }
+  return navigator.locks?.request?navigator.locks.request("hatakebo_data",write):write();
+}
+function sameRecord(a,b){return a===b||JSON.stringify(a)===JSON.stringify(b);}
+// Only merge independent additions. Never infer how to reconcile edits, deletions or imports.
+function mergeJournal(base,local,remote){
+  if(!base||!remote||base.farms.length!==local.farms.length||base.farms.length!==remote.farms.length)return null;
+  for(const k of ["plantings","ridges","soil","snapshots"]){
+    if(!sameRecord(base[k],local[k])||!sameRecord(base[k],remote[k]))return null;
+  }
+  const result=[];
+  let added=false;
+  for(const [i,{journal=[],...farm}] of base.farms.entries()){
+    const {journal:a=[],...left}=local.farms[i],{journal:b=[],...right}=remote.farms[i];
+    if(!sameRecord(farm,left)||!sameRecord(farm,right)||!sameRecord(journal,a.slice(0,journal.length))||!sameRecord(journal,b.slice(0,journal.length)))return null;
+    const extra=a.slice(journal.length);
+    if(extra.some(e=>b.some(other=>other.id===e.id)||e.kind==="end"||e.kind==="plant"))return null;
+    if(extra.length)added=true;
+    result.push(extra.length?{...right,journal:b.concat(extra)}:remote.farms[i]);
+  }
+  return added?{...local,farms:result}:null;
+}
 function RecordRecovery(){
   const t=SECURITY_LABELS,s=window.HatakeboRecordSafety;
   const [error,setError]=useState(""),[busy,setBusy]=useState(false),[selected,setSelected]=useState(0);
@@ -1023,11 +1203,12 @@ class RecordBoundary extends React.Component {
   render(){return this.state.failed?<RecordRecovery/>:this.props.children;}
 }
 function SecureRecordApp(){
-  const [boot]=useState(()=>window.HatakeboRecordSafety.load(recordStorage()));
-  return boot.error?<RecordRecovery/>:<HatakeApp initialData={boot.data} initialRecovery={boot.recovery}/>;
+  const [boot]=useState(readLedger);
+  return boot.error?<RecordRecovery/>:<HatakeApp revision={boot.revision} initialData={boot.data} initialRecovery={boot.recovery}/>;
 }
-function HatakeApp({initialData,initialRecovery}) {
-  const [activeFarmId,setActiveFarmId] = useState(null);
+function HatakeApp({revision,initialData,initialRecovery}) {
+  const [activeFarmId,setActiveFarmId]=useState(()=>{try{return localStorage.getItem("hatakebo_activeFarm");}catch{return null;}});
+  useEffect(()=>{try{if(activeFarmId)localStorage.setItem("hatakebo_activeFarm",activeFarmId);}catch{}},[activeFarmId]);
   /* ── localStorage からデータを読み込む（初回のみ） ── */
   const [screen,setScreen]=useState(initialData.farms.length?"map":"setup");
   const [farms,setFarms]=useState(initialData.farms);
@@ -1037,47 +1218,132 @@ function HatakeApp({initialData,initialRecovery}) {
   const [soil,setSoil]=useState(initialData.soil);
 
   /* ── データが変わるたびに自動保存 ── */
-  const historyRef=useRef(initialRecovery), previousRef=useRef(null), undoingRef=useRef(false);
+  const historyRef=useRef(initialRecovery), previousRef=useRef({...initialData,ridges}), undoingRef=useRef(false);
   const [undoCount,setUndoCount]=useState(initialRecovery.length);
   const [recoveryLimited,setRecoveryLimited]=useState(false);
   const importBusyRef=useRef(false);
-  function undoChange(){
-    var d=historyRef.current.pop();if(!d)return;
-    undoingRef.current=true;setUndoCount(historyRef.current.length);
-    setFarms(d.farms);setPlantings(d.plantings);setRidges(normalizeRidges(d.ridges));setSnapshots(d.snapshots);setSoil(d.soil);
-    if(d.farms.length){setActiveFarmId(d.farms[0].id);setScreen("map");}
-  }
+  const recordRevision=useRef(revision),pendingWrite=useRef(0),blocked=useRef(false);
+  const [saveError,setSaveError]=useState(false),[conflict,setConflict]=useState(false);
+  const [writing,setWriting]=useState(false);
+  const snapshot={schemaVersion:2,farms,plantings,ridges,snapshots,soil};
 
-  const recordRevision=useRef(null);
-  const [saveError, setSaveError] = useState(false);
-  // Commit one complete batch before closing the picker. A failed write leaves
-  // both the previous state and its recovery stack available for a retry.
-  function commitRidges(next){
-    const current={schemaVersion:2,farms,plantings,ridges:next,snapshots,soil};
-    const history=historyRef.current.concat(previousRef.current).slice(-5);
-    try{
-      if(localStorage.getItem("hatakebo_data")!==recordRevision.current)return BED_TEXT.stale;
-      window.HatakeboRecordSafety.validate(current);
-    }catch(e){return BED_TEXT.saveFail;}
-    const result=saveWithRecovery(current,history);
-    if(!result.saved)return BED_TEXT.saveFail;
-    recordRevision.current=result.raw;
-    previousRef.current=current;
-    historyRef.current=result.history;
-    setRecoveryLimited(result.history.length<history.length);
-    setUndoCount(result.history.length);setSaveError(false);setRidges(next);
-    return null;
+  useEffect(()=>{
+    function warn(e){if(pendingWrite.current||blocked.current||saveError){e.preventDefault();e.returnValue="";}}
+    window.addEventListener("beforeunload",warn);return ()=>window.removeEventListener("beforeunload",warn);
+  },[saveError]);
+  function updateHistory(saved,requested){
+    recordRevision.current=saved.raw;
+    historyRef.current=saved.history;
+    setRecoveryLimited(saved.history.length<requested.length);
+    setUndoCount(saved.history.length);setSaveError(false);
   }
-  useEffect(function(){
-    var current={schemaVersion:2,farms,plantings,ridges,snapshots,soil};
-    if(Object.keys(current).every(k=>previousRef.current?.[k]===current[k])&&!undoingRef.current)return;
-    if(previousRef.current&&!undoingRef.current){historyRef.current.push(previousRef.current);historyRef.current=historyRef.current.slice(-5);}
-    previousRef.current=current;undoingRef.current=false;
-    var result=saveWithRecovery(current,historyRef.current);
-    setRecoveryLimited(result.saved&&result.history.length<historyRef.current.length);
-    if(result.saved){historyRef.current=result.history;recordRevision.current=result.raw;}
-    setUndoCount(historyRef.current.length);setSaveError(!result.saved);
-  }, [farms, plantings, ridges, snapshots, soil]);
+  function undoChange(){
+    if(pendingWrite.current||blocked.current)return;
+    try{if(recordStorage().getItem("hatakebo_data")!==recordRevision.current){alert(BED_TEXT.stale);return;}}catch{alert(BED_TEXT.saveFail);return;}
+    const d=historyRef.current.at(-1);if(!d)return;
+    undoingRef.current=true;
+    setFarms(d.farms);setPlantings(d.plantings);setRidges(normalizeRidges(d.ridges));setSnapshots(d.snapshots);setSoil(d.soil);
+    if(!d.farms.length)setScreen("setup");else{setActiveFarmId(d.farms.some(f=>f.id===activeFarmId)?activeFarmId:d.farms[0].id);setScreen("map");}
+  }
+  async function persist(next,mode){
+    pendingWrite.current++;setWriting(true);
+    try{
+      return await ledgerWrite(()=>{
+        if(blocked.current)return BED_TEXT.stale;
+        let target=next,prior=previousRef.current,history=historyRef.current;
+        const raw=localStorage.getItem("hatakebo_data");
+        if(raw!==recordRevision.current){
+          const other=readLedger();
+          if(mode!=="auto"||other.error||raw!==other.revision)return BED_TEXT.stale;
+          prior={...other.data,ridges:normalizeRidges(other.data.ridges)};
+          target=mergeJournal(previousRef.current,next,prior);
+          if(!target)return BED_TEXT.stale;
+          history=other.recovery;
+        }
+        window.HatakeboRecordSafety.validate(target);
+        const stack=mode==="undo"?history.slice(0,-1):history.concat(prior).slice(-5);
+        if(localStorage.getItem("hatakebo_data")!==raw)return BED_TEXT.stale;
+        const result=saveWithRecovery(target,stack);
+        if(!result.saved)return BED_TEXT.saveFail;
+        previousRef.current=target;
+        updateHistory(result,stack);
+        if(next!==target)setFarms(old=>old===next.farms?target.farms:old);
+        return null;
+      });
+    }catch(e){return e.message==="stale"?BED_TEXT.stale:BED_TEXT.saveFail;}finally{pendingWrite.current--;if(!pendingWrite.current)setWriting(false);}
+  }
+  async function commitRidges(next){
+    const error=await persist({...snapshot,ridges:next},"batch");
+    if(!error)setRidges(next);
+    return error;
+  }
+  React.useLayoutEffect(()=>{
+    const undo=undoingRef.current;undoingRef.current=false;
+    if(!undo&&Object.keys(snapshot).every(k=>previousRef.current?.[k]===snapshot[k]))return;
+    persist(snapshot,undo?"undo":"auto").then(error=>{
+      if(error===BED_TEXT.stale){blocked.current=true;setConflict(true);}
+      else if(error)setSaveError(true);
+    });
+  },[farms,plantings,ridges,snapshots,soil]);
+  async function registerFarm(farm){
+    const next=farms.concat(farm);
+    const error=await persist({...snapshot,farms:next},"register");
+    if(!error){setFarms(next);setActiveFarmId(farm.id);}
+    return error;
+  }
+  async function replaceRecords(data,quarantine){
+    return ledgerWrite(()=>{
+      if(blocked.current||saveError||pendingWrite.current||recordRevision.current!==localStorage.getItem("hatakebo_data")){alert(BED_TEXT.stale);return false;}
+      window.HatakeboRecordSafety.replace({
+        getItem:k=>localStorage.getItem(k),
+        setItem:(k,v)=>localStorage.setItem(k,k==="hatakebo_data"?JSON.stringify({_write:writeTag(),...JSON.parse(v)}):v)
+      },data,{quarantine});
+      recordRevision.current=localStorage.getItem("hatakebo_data");
+      return true;
+    });
+  }
+  const conflictDialog=conflict&&<EditDialog title={UX.conflict} onClose={()=>setConflict(false)}>
+    <p role="alert">{UX.changed}</p>
+    <button style={EDIT_STYLE} onClick={exportData}>{UX.backup}</button>
+    <button style={{...EDIT_STYLE,marginTop:12}} onClick={()=>{if(confirm(UX.reloadConfirm)){blocked.current=false;window.location.reload();}}}>{UX.reload}</button>
+  </EditDialog>;
+  const protection=conflictDialog||blocked.current&&<button style={{position:"fixed",zIndex:201,top:0,left:0,width:"100%",background:"#783e25",color:"white",padding:12}} onClick={()=>setConflict(true)}>{UX.conflict}</button>;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
   /* ── バックアップ：JSONファイルとしてダウンロード ── */
   function exportData() {
@@ -1086,10 +1352,11 @@ function HatakeApp({initialData,initialRecovery}) {
     const url  = URL.createObjectURL(blob);
     const a    = document.createElement("a");
     a.href = url;
-    a.download = "hatakebo_backup_" + new Date().toISOString().slice(0,10) + ".json";
+    a.download = "hatakebo_backup_" + localDate() + ".json";
     a.click();
     URL.revokeObjectURL(url);
-    try { localStorage.setItem("hatakebo_lastBackup", new Date().toISOString().slice(0,10)); } catch(e){}
+    try { localStorage.setItem("hatakebo_lastBackup", localDate()); } catch(e){}
+    return a.download;
   }
 
   /* ── 復元：JSONファイルを読み込む ── */
@@ -1102,8 +1369,8 @@ function HatakeApp({initialData,initialRecovery}) {
         const d=await window.HatakeboRecordSafety.readFile(file);
         const normalized={...d,ridges:normalizeRidges(d.ridges)};
         if(!confirm("現在の畑と記録を、ファイル内の畑"+d.farms.length+"件に置き換えます。続けますか？（置き換え前の状態はこの端末に退避します）"))return;
-        try{window.HatakeboRecordSafety.replace(localStorage,normalized);}catch(err){alert(SECURITY_LABELS.saveFailed);return;}
-        historyRef.current=[];previousRef.current=null;undoingRef.current=true;
+        try{if(!await replaceRecords(normalized,false))return;}catch(err){alert(SECURITY_LABELS.saveFailed);return;}
+        historyRef.current=[];previousRef.current=normalized;undoingRef.current=false;setUndoCount(0);setRecoveryLimited(false);
         setFarms(normalized.farms);setPlantings(normalized.plantings);setRidges(normalized.ridges);setSnapshots(normalized.snapshots);setSoil(normalized.soil);
         setActiveFarmId(normalized.farms[0]?.id||null);setScreen(normalized.farms.length?"map":"setup");
         alert("データを読み込みました！");
@@ -1141,23 +1408,25 @@ function HatakeApp({initialData,initialRecovery}) {
     return (
       <div style={{zoom:uiScale,"--ui-scale":uiScale}}>
         <LedgerStyle/>
-        <FarmSetup farms={farms} onComplete={onComplete} onSkip={farms.length>0?function(){setScreen("map");}:null}/>
+        <FarmSetup farms={farms} onRegister={registerFarm} onComplete={()=>setScreen("map")} onSkip={farms.length>0?function(){setScreen("map");}:null}/>
+        {protection}
       </div>
     );
   }
   return (
-    <div style={{zoom:uiScale,"--ui-scale":uiScale}}>
+    <div data-record-write={writing?"pending":"ready"} style={{zoom:uiScale,"--ui-scale":uiScale}}>
       <LedgerStyle/>
+      {protection}
       {recoveryLimited&&<div role="status" style={{padding:12,fontSize:14}}>今の記録は保存しました。空き容量が少ないため、一部の取り消し履歴を残せませんでした。「バックアップ」で控えを保存してください。</div>}
       {saveError && (
         <div style={{position:"fixed",top:0,left:0,right:0,zIndex:200,background:"#b3382c",color:"#fff",
           padding:"12px 16px",fontSize:14,fontFamily:UI_FONT,
           textAlign:"center",letterSpacing:1,lineHeight:1.7}}>
-          ⚠ データを保存できません。プライベートモードを解除するか、<br/>
-          「⋯」メニューからバックアップを取ってください。
+          {BED_TEXT.saveFail} 
+          <button onClick={exportData} style={{minHeight:44,padding:6}}>{UX.backup}</button>
         </div>
       )}
-      <FarmMap recordRevision={recordRevision} commitRidges={commitRidges} farms={farms} plantings={plantings} setPlantings={setPlantings} ridges={ridges} setRidges={setRidges}
+      <FarmMap writing={writing||blocked.current} recordRevision={recordRevision} commitRidges={commitRidges} farms={farms} plantings={plantings} setPlantings={setPlantings} ridges={ridges} setRidges={setRidges}
         initialFarmId={activeFarmId} onActiveFarmChange={setActiveFarmId}
         snapshots={snapshots} setSnapshots={setSnapshots} soil={soil} setSoil={setSoil}
         onRenameFarm={function(fid, name){ setFarms(function(prev){ return prev.map(function(f){ return f.id===fid ? Object.assign({},f,{name:name}) : f; }); }); }}
@@ -1168,9 +1437,9 @@ function HatakeApp({initialData,initialRecovery}) {
           setRidges(function(prev){ const n=Object.assign({},prev); delete n[fid]; return n; });
           setSnapshots(function(prev){ const n=Object.assign({},prev); delete n[fid]; return n; });
         }}
-        onExport={exportData} onImport={importData} onUndo={undoChange} canUndo={undoCount>0} saveError={saveError}
+        onExport={exportData} onImport={importData} onUndo={undoChange} canUndo={!writing&&undoCount>0} saveError={saveError}
         onUpdateFarm={onComplete}
-        onRestoreImport={function(){try{var raw=localStorage.getItem("hatakebo_before_import");if(!raw){alert("退避した記録はありません");return;}var d=window.HatakeboRecordSafety.parse(raw).data;d.ridges=normalizeRidges(d.ridges);if(!confirm("読み込み前の記録に戻しますか？"))return;window.HatakeboRecordSafety.replace(localStorage,d,{quarantine:true});window.location.reload();}catch(e){alert(SECURITY_LABELS.saveFailed);}}}
+        onRestoreImport={async function(){try{var raw=localStorage.getItem("hatakebo_before_import");if(!raw){alert("退避した記録はありません");return;}var d=window.HatakeboRecordSafety.parse(raw).data;d.ridges=normalizeRidges(d.ridges);if(!confirm("読み込み前の記録に戻しますか？"))return;if(!await replaceRecords(d,true))return;window.location.reload();}catch(e){alert(SECURITY_LABELS.saveFailed);}}}
         uiScale={uiScale} onChangeUiScale={changeUiScale}
         onShowFaq={function(){setShowFaq(true);}}/>
       {showFaq && <FAQScreen onClose={function(){setShowFaq(false);}}/>}
@@ -1278,16 +1547,21 @@ function WelcomeGuide({ onClose, isTouchDevice }) {
    かんたん目印エディタ（大きな畑向け）
 ══════════════════════════════════════ */
 const EDIT_STYLE={width:"100%",minHeight:48,fontSize:16,padding:8,boxSizing:"border-box",background:C.paper,color:C.ink,border:"1px solid "+C.inkBorder};
-function SimpleLandmarks({rows,cols,landmarks,onChange}) {
+function SimpleLandmarks({rows,cols,landmarks,onChange,pending,notify}) {
   const [type,setType]=useState("tree"),[side,setSide]=useState("top"),[name,setName]=useState("");
   const sides={top:"上側",bot:"下側",lft:"左側",rgt:"右側"};
+  React.useLayoutEffect(()=>{
+    if(pending)pending.current=()=>name.trim()?add():landmarks;
+    if(notify)notify(!!name.trim());
+  });
   function add(){
     var n=side==="top"||side==="bot"?cols:rows;
     var positions=Array.from({length:n},(_,i)=>i).sort((a,b)=>Math.abs(a-(n-1)/2)-Math.abs(b-(n-1)/2));
     var pos=positions.find(i=>!landmarks[side+"-"+i]);
     if(pos===undefined){alert("この側にはこれ以上置けません。登録済みの目印を編集してください。");return;}
     var t=LM_TYPES.find(t=>t.id===type);
-    onChange({...landmarks,[side+"-"+pos]:{...t,memo:name.trim().slice(0,20)}});setName("");
+    const next={...landmarks,[side+"-"+pos]:{...t,memo:name.trim().slice(0,20)}};
+    onChange(next);setName("");return next;
   }
   return <div className="landmark-editor">
     <p className="landmark-help">目印は大まかな位置に置きます。名前は地図にも表示されます。</p>
@@ -1306,20 +1580,61 @@ function EditDialog({title,children,onClose,compactClose=false}) {
   function keys(e){if(e.key==="Escape"){e.preventDefault();e.stopPropagation();onClose();}if(e.key==="Tab"){var nodes=Array.from(ref.current.querySelectorAll('button:not([disabled]),input:not([disabled]),select,textarea,summary,[tabindex="0"]')).filter(n=>n.getClientRects().length);if(!nodes.length){e.preventDefault();return;}var first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&(document.activeElement===first||document.activeElement===ref.current)){e.preventDefault();last.focus();}else if(!e.shiftKey&&(document.activeElement===last||document.activeElement===ref.current)){e.preventDefault();first.focus();}}}
   return <div role="dialog" aria-modal="true" aria-label={title} ref={ref} tabIndex={-1} onKeyDown={keys} style={{position:"fixed",inset:0,zIndex:180,background:"#0007",display:"flex",alignItems:"center",justifyContent:"center",padding:12}} onClick={e=>e.stopPropagation()}><div className={compactClose?"land-work":undefined} style={{background:C.paper,color:C.ink,padding:20,width:"100%",maxWidth:600,maxHeight:"calc(90dvh / var(--ui-scale, 1))",overflowY:"auto",boxSizing:"border-box"}}><div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16}}><h2 style={{fontSize:22,flex:1}}>{title}</h2><button type="button" aria-label="閉じる" style={{...EDIT_STYLE,width:compactClose?48:"auto",flexShrink:0,fontSize:compactClose?24:16}} onClick={onClose}>{compactClose?<span aria-hidden="true">×</span>:"閉じる"}</button></div>{children}</div></div>;
 }
+function FieldCells({grid,change}){
+  const [zoom,expand]=useState(false),[active,focus]=useState(0);
+  const [width,measure]=useState(0),host=useRef(null);
+  React.useLayoutEffect(()=>{
+    const box=host.current;
+    const observer=new ResizeObserver(()=>measure(box.clientWidth));
+    observer.observe(box);measure(box.clientWidth);
+    return ()=>observer.disconnect();
+  },[]);
+  const rows=grid.length,cols=grid[0].length,n=rows*cols;
+  const fit=Math.min(40,Math.max(1,Math.floor(Math.min(width/cols,420/rows))-1));
+  const size=zoom?44:fit;
+  function key(e,i){
+    const dest={ArrowUp:i-cols,ArrowDown:i+cols,ArrowLeft:i-1,ArrowRight:i+1,Home:i-i%cols,End:i-i%cols+cols-1}[e.key];
+    if(dest==null)return;
+    e.preventDefault();
+    if(dest>=0&&dest<n)e.currentTarget.parentNode.children[dest].focus();
+  }
+  function toggle(i,keyPress){
+    if(!keyPress&&!zoom&&fit<22){
+      expand(true);
+      requestAnimationFrame(()=>host.current?.firstElementChild?.children[i]?.scrollIntoView({block:"nearest",inline:"center"}));
+      return;
+    }
+    change(grid.map((line,r)=>r===Math.floor(i/cols)?line.map((v,c)=>c===i%cols?!v:v):line));
+  }
+  return <>
+    {fit<40&&<button type="button" aria-pressed={zoom} style={{...EDIT_STYLE,marginBottom:8}} onClick={()=>expand(!zoom)}>{zoom?UX.fit:UX.zoom}</button>}
+    <div className="ux-cells" ref={host} style={{overflow:"auto",maxHeight:430,width:"100%",marginBottom:14,overscrollBehavior:"contain"}}>
+      <div style={{display:"grid",gridTemplateColumns:"repeat("+cols+","+size+"px)",gap:1,margin:"auto",width:"max-content"}}>
+        {grid.flat().map((v,i)=><button type="button" key={i} tabIndex={i===Math.min(active,n-1)?0:-1} onFocus={()=>focus(i)}
+          onKeyDown={e=>key(e,i)} onClick={e=>toggle(i,e.detail===0)} aria-pressed={!!v}
+          aria-label={(Math.floor(i/cols)+1)+"段目 "+(i%cols+1)+"番目"}
+          style={{cursor:zoom||fit>=22?"pointer":"zoom-in",background:v?C.ink:C.paper2,outlineOffset:-3,
+            width:size,height:size,padding:0,minWidth:0,minHeight:0,border:"1px solid "+(v?C.ink:C.inkLine),borderRadius:0}}/>)}
+      </div>
+    </div>
+  </>;
+}
+function areaText(grid,cm){return Number((grid.flat().filter(Boolean).length*cm*cm/10000).toFixed(4))+" m²";}
 function FarmEdit({farm,beds,onSave,onClose}) {
   const [w,setW]=useState(farm.cols*(farm.cellCm||100)/100),[h,setH]=useState(farm.rows*(farm.cellCm||100)/100),[lm,setLm]=useState(farm.landmarks||{});
   const [shape,setShape]=useState(farm.grid);
+  const pending=useRef(null);
   function save(){
     if(!Number.isFinite(Number(w))||!Number.isFinite(Number(h))||w<.5||h<.5||w>15||h>15){alert("各辺は0.5〜15mで入力してください");return;}
     var cm=farm.cellCm||100,cols=Math.round(w*100/cm),rows=Math.round(h*100/cm);
     var grid=makeGrid(rows,cols,(r,c)=>r<farm.rows&&c<farm.cols?shape[r][c]:true);
     if(!grid.some(row=>row.some(Boolean))){alert("畑として使う場所を1つ以上残してください");return;}
-    var moved={};Object.entries(lm).forEach(([k,v])=>{var parts=k.split("-"),side=parts[0];if(["top","bot","lft","rgt"].includes(side)){var max=side==="top"||side==="bot"?cols:rows;var idx=Math.min(Number(parts[1]),max-1);while(moved[side+"-"+idx]&&idx>0)idx--;if(moved[side+"-"+idx])throw Error("目印が収まりません。先に目印を減らしてください");moved[side+"-"+idx]=v;}else moved[k]=v;});
+    const placed=pending.current?.();if(!placed)return;var moved={};Object.entries(placed).forEach(([k,v])=>{var parts=k.split("-"),side=parts[0];if(["top","bot","lft","rgt"].includes(side)){var max=side==="top"||side==="bot"?cols:rows;var idx=Math.min(Number(parts[1]),max-1);while(moved[side+"-"+idx]&&idx>0)idx--;if(moved[side+"-"+idx])throw Error("目印が収まりません。先に目印を減らしてください");moved[side+"-"+idx]=v;}else moved[k]=v;});
     var next={...farm,cols,rows,grid,widthM:cols*cm/100,heightM:rows*cm/100,landmarks:moved};
     if(Object.values(beds).some(r=>ridgePlacementError(next,r,{}))){alert("畝が畑の外に出ます。先に畝の位置・長さを変更してください。");return;}
     onSave(next);
   }
-  return <EditDialog title="畑・目印を編集" onClose={onClose}><p>左上を基準に大きさを変えます。畝や作付け記録は引き継ぎます。</p><label>よこ幅（m）<input type="number" min="0.5" max="15" step="0.25" style={EDIT_STYLE} value={w} onChange={e=>setW(e.target.value)}/></label><label>たて幅（m）<input type="number" min="0.5" max="15" step="0.25" style={EDIT_STYLE} value={h} onChange={e=>setH(e.target.value)}/></label><p>寸法は登録時のマス単位に丸めます。</p><details style={{margin:"16px 0"}}><summary style={{minHeight:44,fontSize:16}}>使わない場所・畑の形を変更</summary><p>升を押すと使う／使わないを切り替えます。畝がある場所は保存時に確認します。</p><div style={{overflow:"auto",maxHeight:300}}><div style={{display:"grid",gridTemplateColumns:"repeat("+farm.cols+",44px)",gap:2}}>{shape.flatMap((row,ri)=>row.map((active,ci)=><button key={ri+"-"+ci} aria-label={(ri+1)+"段目 "+(ci+1)+"番目"} aria-pressed={!!active} onClick={()=>setShape(old=>old.map((line,r)=>r===ri?line.map((v,c)=>c===ci?!v:v):line))} style={{height:44,background:active?C.green:C.paper2,border:"1px solid "+C.inkLine,color:active?C.paper:C.ink}}>{active?"●":"—"}</button>))}</div></div></details><SimpleLandmarks rows={farm.rows} cols={farm.cols} landmarks={lm} onChange={setLm}/><button className="journal-primary farm-save" style={{...EDIT_STYLE,background:C.ink,color:"white",borderColor:C.ink,cursor:"pointer"}} onClick={()=>{try{save();}catch(e){alert(e.message);}}}>変更を保存</button></EditDialog>;
+  return <EditDialog title="畑・目印を編集" onClose={onClose}><p>左上を基準に大きさを変えます。畝や作付け記録は引き継ぎます。</p><label>よこ幅（m）<input type="number" min="0.5" max="15" step="0.25" style={EDIT_STYLE} value={w} onChange={e=>setW(e.target.value)}/></label><label>たて幅（m）<input type="number" min="0.5" max="15" step="0.25" style={EDIT_STYLE} value={h} onChange={e=>setH(e.target.value)}/></label><p>寸法は登録時のマス単位に丸めます。</p><details style={{margin:"16px 0"}}><summary style={{minHeight:44,fontSize:16}}>使わない場所・畑の形を変更</summary><p>升を押すと使う／使わないを切り替えます。畝がある場所は保存時に確認します。</p><FieldCells grid={shape} change={setShape}/></details><SimpleLandmarks pending={pending} rows={farm.rows} cols={farm.cols} landmarks={lm} onChange={setLm}/><button className="journal-primary farm-save" style={{...EDIT_STYLE,background:C.ink,color:"white",borderColor:C.ink,cursor:"pointer"}} onClick={()=>{try{save();}catch(e){alert(e.message);}}}>変更を保存</button></EditDialog>;
 }
 // Show centimetre-scale values without rewriting untouched stored geometry.
 function bedMetricText(value){return String(Number(Number(value).toFixed(2)));}
@@ -1652,7 +1967,7 @@ function LandmarkEditor({ rows, cols, grid, landmarks, setLandmarks, selType, lm
   );
 }
 
-function FarmSetup({ farms, onComplete, onSkip }) {
+function FarmSetup({ farms, onRegister, onComplete, onSkip }) {
   const [step, setStep]   = useState(0);
   const [widthM,  setWidthM]  = useState(2.0);   /* 畑の横幅(m) */
   const [heightM, setHeightM] = useState(1.5);   /* 畑の縦幅(m) */
@@ -1687,9 +2002,22 @@ function FarmSetup({ farms, onComplete, onSkip }) {
     setGrid(makeGrid(r, c, fn));
     setStep(2);
   }
-  function done() {
-    onComplete({ id:"farm_"+Date.now(), name:name||("畑"+(farms.length+1)), rows:rows, cols:cols, grid:grid, cellCm:CELL_CM, widthM:cols*CELL_CM/100, heightM:rows*CELL_CM/100, landmarks:landmarks });
+  const pending=useRef(null),lock=useRef(false);
+  const [named,mark]=useState(false),[saving,busy]=useState(false),[error,report]=useState("");
+  const fallback="畑"+(farms.length+1);
+  async function register(){
+    if(lock.current||!ac)return;
+    lock.current=true;busy(true);report("");
+    const label=name.trim()||fallback;
+    let id="farm_"+Date.now();
+    while(farms.some(f=>f.id===id))id+="_";
+    const failure=await onRegister({id,name:label,rows,cols,grid,cellCm:CELL_CM,widthM:cols*CELL_CM/100,heightM:rows*CELL_CM/100,landmarks});
+    busy(false);
+    if(failure){report(failure);lock.current=false;return;}
+    setName(label);setStep(5);
   }
+
+
 
   /* 帳簿風の外枠スタイル */
   const pageStyle = {
@@ -1702,7 +2030,7 @@ function FarmSetup({ farms, onComplete, onSkip }) {
       {/* 表紙バー */}
       <div style={{ borderBottom:"2px solid " + C.ink, background:C.paper2, padding:"0 20px", position:"sticky", top:0, zIndex:20 }}>
         <div className="setup-brand-row">
-          {step > 0 && <button onClick={function(){ setStep(function(s){ return s-1; }); }}
+          {step > 0 && step < 5 && !saving && <button onClick={function(){ setStep(function(s){ return s-1; }); }}
             style={{ background:"none", border:"none", cursor:"pointer", fontSize:20, color:C.inkFaint, fontFamily:SERIF, padding:"0 4px" }}>‹</button>}
           {/* ロゴ */}
           <div className="setup-brand-copy">
@@ -1831,45 +2159,49 @@ function FarmSetup({ farms, onComplete, onSkip }) {
             <div className="setup-step-heading">
               <div className="setup-step-index">第二記 —</div>
               <h2>区画の形</h2>
-              <p>{rows*cols<=100?"使わない区画をタップして除外できます":"広い畑なので形の編集はスキップできます"}</p>
+              <p>使わない区画をタップして除外できます</p>
             </div>
-            {rows*cols <= 100 ? (
-              <div>
-                <div style={{ display:"flex", justifyContent:"center", marginBottom:20, overflowX:"auto" }}>
-                  <div style={{ display:"inline-flex", flexDirection:"column", gap:2, border:"2px solid " + C.ink, padding:4, background:C.paper2, boxShadow:"4px 4px 0 " + C.inkLine }}>
-                    {Array.from({length:rows}, function(_,r){
-                      return (
-                        <div key={r} style={{ display:"flex", gap:2 }}>
-                          {Array.from({length:cols}, function(_,c){
-                            const a = grid[r] && grid[r][c];
-                            const cz = Math.min(36, Math.max(14, Math.floor(280/cols)));
-                            return (
-                              <div key={c} onClick={function(){ tg(r,c); }}
-                                style={{ width:cz, height:cz, flexShrink:0, cursor:"pointer",
-                                  background: a ? C.inkFaint : "transparent",
-                                  border:"1px solid " + (a?C.ink:C.inkLine),
-                                  display:"flex", alignItems:"center", justifyContent:"center" }}>
-                                {!a && <span style={{ fontSize:cz*.25, color:C.inkLine }}>✕</span>}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-                <div style={{ textAlign:"center", fontSize:14, color:C.inkFaint, marginBottom:16, letterSpacing:1 }}>{ac} 区画 有効</div>
-                <OutlineBtn onClick={function(){ setGrid(makeGrid(rows,cols)); }}>すべて有効に戻す</OutlineBtn>
-              </div>
-            ) : (
-              <div style={{ padding:"20px", background:C.paper2, border:"1px solid "+C.inkLine, textAlign:"center", marginBottom:16 }}>
-                <div style={{ fontSize:14, color:C.inkFaint, fontFamily:HAND, lineHeight:2 }}>
-                  {cols}列 × {rows}行（{(widthM*heightM).toFixed(0)}㎡）の畑です<br/>
-                  使わない区画の設定は後から畝を引かないことで対応できます
-                </div>
-              </div>
-            )}
-            <div style={{ marginTop:10 }}><InkBtn onClick={function(){ setStep(3); }} primary={true}>次へ</InkBtn></div>
+            <FieldCells grid={grid} change={setGrid}/>
+            <p aria-live="polite" style={{textAlign:"center",marginBottom:12}}>{UX.cells} {ac}　·　{areaText(grid,CELL_CM)}</p>
+            <OutlineBtn onClick={()=>setGrid(makeGrid(rows,cols))}>すべて有効に戻す</OutlineBtn>
+            {!ac&&<p role="alert">畑として使う場所を1つ以上残してください</p>}
+            <div style={{marginTop:10}}><InkBtn disabled={!ac} onClick={()=>setStep(3)} primary={!!ac}>次へ</InkBtn></div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
           </div>
         )}
 
@@ -1883,7 +2215,7 @@ function FarmSetup({ farms, onComplete, onSkip }) {
               <p>方角と周りの目印を記録します（省略可）</p>
             </div>
 
-            <SimpleLandmarks rows={rows} cols={cols} landmarks={landmarks} onChange={setLandmarks}/>
+            <SimpleLandmarks pending={pending} notify={mark} rows={rows} cols={cols} landmarks={landmarks} onChange={setLandmarks}/>
 
             {/* 目印ラベル編集モーダル */}
             {editLM && (function(){
@@ -1916,7 +2248,7 @@ function FarmSetup({ farms, onComplete, onSkip }) {
               );
             })()}
 
-            <div style={{ marginTop:16 }}><InkBtn onClick={function(){ setStep(4); }} primary={true}>次へ</InkBtn></div>
+            <div style={{marginTop:16}}><InkBtn onClick={()=>{if(pending.current?.()){mark(false);setStep(4);}}} primary={true}>{named?UX.addNext:"次へ"}</InkBtn></div>
           </div>
         )}
 
@@ -1948,10 +2280,10 @@ function FarmSetup({ farms, onComplete, onSkip }) {
             </div>
 
             <RuledLine mb={16}/>
-            <LedgerRow label="名称" value={name||"（未入力）"}/>
+            <LedgerRow label="名称" value={name.trim()||fallback}/>
             <LedgerRow label="大きさ" value={widthM.toFixed(2)+"m × "+heightM.toFixed(2)+"m（"+cols+"列×"+rows+"行、1マス"+CELL_CM+"cm）"}/>
             {Object.keys(landmarks).length > 0 && <LedgerRow label="目印" value={Object.keys(landmarks).length+"件"}/>}
-            <div style={{ marginTop:24 }}><InkBtn onClick={function(){ setStep(5); }} primary={true}>帳簿に登録する</InkBtn></div>
+            {error&&<p role="alert">{error}</p>}<div style={{marginTop:24}}><InkBtn disabled={saving} onClick={register} primary={true}>帳簿に登録する</InkBtn></div>
           </div>
         )}
 
@@ -1965,13 +2297,13 @@ function FarmSetup({ farms, onComplete, onSkip }) {
               <h2>
                 {name||"畑"} を登録しました
               </h2>
-              <p>{cols}列×{rows}行　{ac}区画</p>
+              <p>{widthM} m × {heightM} m　·　{areaText(grid,CELL_CM)}</p>
               {Object.keys(landmarks).length > 0 && <p>目印 {Object.keys(landmarks).length}件</p>}
             </div>
-            <OutlineBtn onClick={function(){ setStep(1); setWidthM(2); setHeightM(1.5); setGrid(makeGrid(6,8)); setName(""); setLandmarks({}); }}>
+            <OutlineBtn onClick={function(){ lock.current=false; setStep(1); setWidthM(2); setHeightM(1.5); setGrid(makeGrid(6,8)); setName(""); setLandmarks({}); }}>
               ＋ もう一つ登録する
             </OutlineBtn>
-            <div style={{ marginTop:10 }}><InkBtn onClick={done} primary={true}>ハタケボをひらく</InkBtn></div>
+            <div style={{ marginTop:10 }}><InkBtn onClick={onComplete} primary={true}>ハタケボをひらく</InkBtn></div>
           </div>
         )}
       </div>
@@ -3165,18 +3497,19 @@ function LedgerTitle({title,onBack,farm,year,size}){
 function BedPanel({title,onBack,children,farm,year,size,kind='small'}){
   const ref=useRef(null),back=useRef(onBack);
   back.current=onBack;
+  usePanelHistory(()=>back.current());
   React.useLayoutEffect(()=>{
     const dialog=ref.current,previous=document.activeElement;
     dialog.showModal();
     if(parseFloat(getComputedStyle(dialog).getPropertyValue('--ui-scale'))>1)dialog.classList.add('bt-zoom');
     dialog.querySelector('h2').focus({preventScroll:true});
-    const marker='bed-'+Date.now()+'-'+Math.random();
-    history.pushState({bedTool:marker},'');
-    function pop(){if(history.state?.bedTool!==marker)back.current();}
-    window.addEventListener('popstate',pop);
     return ()=>{
-      window.removeEventListener('popstate',pop);
-      if(history.state?.bedTool===marker)history.back();
+
+
+
+
+
+
       dialog.close();
       if(previous?.isConnected)previous.focus({preventScroll:true});
     };
@@ -3457,11 +3790,11 @@ function RidgePicker({ recordRevision,eligible,farm, farmRidges, year, pickerOri
     setApplied(applied.slice(0,-1));
     requestAnimationFrame(()=>launch.current?.focus());
   }
-  function confirmBatch(){
+  async function confirmBatch(){
     if(!current()){setBatchError(BED_TEXT.stale);return;}
     if(saving.current)return;
     saving.current=true;
-    const error=onBulkConfirm(batchCount,pickerOri,effectiveLength,batchPath,edgeCm,individual);
+    const error=await onBulkConfirm(batchCount,pickerOri,effectiveLength,batchPath,edgeCm,individual);
     if(error){saving.current=false;setBatchError(error);}
   }
 
@@ -3773,6 +4106,38 @@ function ScrollableMenu({children,onClose,scale}) {
       </section>
     </div>,document.body);
 }
+const UX={
+  "backup": "バックアップを保存",
+  "restore": "バックアップから戻す",
+  "download": "ダウンロードを開始しました",
+  "conflict": "別の画面で記録が変わりました。未保存の変更があります",
+  "changed": "上書きを止めました。この画面の内容はファイルに保存できます。最新の記録を開いたあとで、変更した部分をご確認ください。",
+  "reload": "最新の記録を開く",
+  "reloadConfirm": "この画面の未保存の変更を破棄し、最新の記録を開きますか？",
+  "cells": "使うマス",
+  "zoom": "拡大して編集",
+  "fit": "全体を見る",
+  "addNext": "目印を追加して次へ",
+  "beds": "畝 {n}本",
+  "discard": "入力した内容を保存せずに閉じますか？",
+  "emptyMemo": "メモを書いてください。",
+  "saveYear": "{y}年の記録として保存します。",
+  "historyOnly": "日付の前後が分かりません。どこに残しますか？",
+  "only": "履歴だけに残す",
+  "map": "今の畝にも表示",
+  "make": "畝を作る",
+  "log": "記録する",
+  "edit": "編集",
+  "savedHistory": "栽培履歴に残しました。今の畝はそのままです。",
+  "noEnd": "終了記録なし",
+  "combined": "選んだ野菜全体で、同じ科を重ねにくい組み合わせを探しました。",
+  "candidates": "候補 {n}本",
+  "finished": "栽培中の野菜なし",
+  "plant": "野菜を植える",
+  "continued": "前年から栽培を継続",
+  "carry": "{crop}の栽培を続ける",
+  "priority": "前年の野菜に終了記録がない場合は、ほかの畝を優先します。"
+};
 const LAND_TEXT={
   "history": "この場所の履歴",
   "pick": "図か一覧で畝を選ぶ",
@@ -3873,18 +4238,23 @@ function BedChoice({index,farm,available,current,vid,rid,change,allowCompare}){
   const free=rows.filter(v=>!v.growing),others=free.filter(v=>v.r.id!==rid);
   const selected=rows.find(v=>v.r.id===rid);
   const known=free.filter(v=>v.known);
-  const best=known.length?known.reduce((a,b)=>a.cost<=b.cost?a:b):null;
+  const best=useMemo(()=>{
+    if(!hasFamily||!free.length)return null;
+    const pick=landPlan(index,free.map(v=>v.r),[vid])[0];
+    return free.find(v=>v.r.id===pick.rid);
+  },[rows,vid,index,hasFamily]);
   // A blank history is not evidence for preferring a particular bed.
-  const tip=!bed&&(free.length===1?free[0]:best&&(best.cost===0||known.length===free.length)?best:null);
+  const tip=!bed&&(free.length===1?free[0]:best&&(known.length||free.some(v=>index.previous?.has(v.r.id)))?best:null);
   const pick=next=>{
     setUndo({before:rid,after:next});change(next);expand(false);
     reveal();
   };
   const revert=()=>{change(undo.before);setUndo(null);expand(false);reveal();};
   const explain=(v,showUnknown=true)=>{
-    if(!v||(!v.growing&&!v.previous&&!v.known&&(!hasFamily||!showUnknown)))return null;
+    if(!v||(!winterLabel(index,v.r.id)&&!v.growing&&!v.previous&&!v.known&&(!hasFamily||!showUnknown)))return null;
     const e=v.previous,old=e&&t.lastHere.replace('{y}',e.year).replace('{crop}',()=>e.name);
     return <span className="bc-evidence">
+      {winterLabel(index,v.r.id)&&<span>{winterLabel(index,v.r.id)}</span>}
       {v.growing&&<span>{t.inUse} · {VM[v.growing]?.name||v.growing}</span>}
       {v.cost>0?v.overlap.hits.map((hits,i)=>hits.length>0&&<span key={i}>{landYear(index.year-i)}　{Array.from(new Set(hits.map(h=>h.e.name))).join(' / ')} · {t.sameRecord} · {bedArea(v.overlap.areas[i])}{hits.some(h=>h.e.estimated)&&' · '+t.estimateShort}</span>):
         <>{old&&<span>{old}{landSize(landClip(v.box,e.box))<landSize(v.box)-.01?' ('+t.part+')':''}{e.estimated?' · '+t.estimateShort:''}</span>}
@@ -3898,8 +4268,8 @@ function BedChoice({index,farm,available,current,vid,rid,change,allowCompare}){
       <strong>{crop.name}{bed&&<>　<span>→</span>　{bed.name}</>}</strong>
       {undo&&undo.after===rid&&<button type="button" className="bc-link" onClick={revert}>{t.undoBed}</button>}
     </div>
-    {bed&&explain(selected,!!selected?.previous)}
-    {!bed&&tip&&!expanded&&<div className="bc-tip"><div><b>{free.length===1?t.free:t.candidate} · {tip.r.name}</b>{explain(tip,!!tip.previous)}</div>
+    {bed&&explain(selected,true)}
+    {!bed&&tip&&!expanded&&<div className="bc-tip"><div><b>{free.length===1?t.free:t.candidate} · {tip.r.name}</b>{explain(tip,true)}</div>
       <button type="button" className="bc-use" onClick={()=>pick(tip.r.id)}>{t.useBed.replace('{bed}',()=>tip.r.name)}</button>
     </div>}
     {!bed&&!free.length&&<p className="journal-help">{t.noFree}</p>}
@@ -3979,6 +4349,7 @@ function PreviousHere({index,bed,open,overview,record}){
 function PlacementEvidence({index,bed,vid}){
   const t=LAND_TEXT,box=landBox(bed,index.cell),{hits}=landOverlap(index,bed,vid);
   const known=index.events.some(e=>e.family&&e.year>=index.year-2&&landClip(e.box,box));
+  const last=known&&index.events.find(e=>e.crop&&e.year<index.year&&landClip(box,e.box));
   return hits.some(row=>row.length)?<div className="land-note"><b>{t.same}</b>{hits.map((row,j)=>{
     if(!row.length)return null;
     const clips=row.map(h=>h.clip),area=landArea(clips);
@@ -3986,7 +4357,7 @@ function PlacementEvidence({index,bed,vid}){
       <PatchDrawing box={box} clips={clips}/>
       <span>{landYear(index.year-j)}　{Array.from(new Set(row.map(h=>h.e.name))).join(' / ')}<br/>{bedCoverage(box,area)} · {bedArea(area)}{row.some(h=>h.e.estimated)&&' · '+t.estimateShort}</span>
     </div>;
-  })}</div>:<p className="land-note">{known?t.none:t.unknown}</p>;
+  })}</div>:<p className="land-note">{last&&<>{t.lastHere.replace("{y}",last.year).replace("{crop}",()=>last.name)}{landSize(landClip(box,last.box))<landSize(box)-.01?" ("+t.part+")":""}<br/></>}{known?t.noMatch:t.unknown}</p>;
 }
 
 function landBedList(index,beds){
@@ -4110,10 +4481,11 @@ function Placement({farm,index,beds,current,draft,onBack,onPlant,onLand}){
   return <BedPanel kind="land" title={t.land} farm={farm} year={index.year} size={plotSize(farm)} onBack={onBack}>
     <div className={'land-layout'+(proposal?' bc-results':'')}>
       <div className="land-side">
-        <h3 tabIndex={-1} ref={heading} className="bc-multi-title">{proposal?t.emptyCount.replace('{n}',free.length):t.choose}</h3>
+        <h3 tabIndex={-1} ref={heading} className="bc-multi-title">{proposal?(free.some(r=>index.previous.has(r.id))?UX.candidates:t.emptyCount).replace('{n}',free.length):t.choose}</h3>
         {proposal?<><LandMap farm={farm} rows={mapRows} places={proposal} current={current} selectable={(row,marked)=>marked} onPick={showChoice}/>
           {proposal.length>1&&<p className="land-note bc-tipline">{t.mapHint}</p>}
           <details className="bc-info"><summary>{t.how}</summary>
+            {free.some(b=>index.previous.has(b.id))&&<p className="land-note">{UX.priority}</p>}
             {hasData&&free.length>1&&<p className="land-note">{t.why}</p>}
             {free.length>1&&<p className="land-note">{t.swap}</p>}
             <p className="land-note">{t.advice}</p></details></>:<>
@@ -4141,6 +4513,8 @@ function Placement({farm,index,beds,current,draft,onBack,onPlant,onLand}){
               {free.map(r=><option key={r.id} value={r.id}>{r.name}　{bedArea(landSize(landBox(r,index.cell)))}</option>)}
             </select>
 
+            {winterLabel(index,rid)&&<p className="land-note">{winterLabel(index,rid)}</p>}
+            {proposal.length>1&&i===0&&<small>{UX.combined}</small>}
             <PlacementEvidence index={index} bed={bed} vid={vid}/>
             <div className="bc-actions"><button type="button" aria-haspopup="dialog" className="spot-link" aria-label={VM[vid].name+' · '+bed.name+' · '+t.seePast} onClick={()=>onLand(rid,vid)}>{t.seePast}</button>
             <button type="button" className="land-record" onClick={()=>onPlant({selected,proposal},vid,rid)}>{t.plant}　›</button></div>
@@ -4152,7 +4526,7 @@ function Placement({farm,index,beds,current,draft,onBack,onPlant,onLand}){
   </BedPanel>;
 }
 
-function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, ridges, setRidges, snapshots, setSnapshots, soil, setSoil, onAddFarm, onDeleteFarm, onRenameFarm, onExport, onImport, onShowFaq, onUpdateFarm, onRestoreImport, onUndo, canUndo, saveError, uiScale, onChangeUiScale, initialFarmId, onActiveFarmChange }) {
+function FarmMap({ writing,recordRevision,commitRidges,farms, plantings, setPlantings, ridges, setRidges, snapshots, setSnapshots, soil, setSoil, onAddFarm, onDeleteFarm, onRenameFarm, onExport, onImport, onShowFaq, onUpdateFarm, onRestoreImport, onUndo, canUndo, saveError, uiScale, onChangeUiScale, initialFarmId, onActiveFarmChange }) {
   const cy = new Date().getFullYear();
   const [fid, setFid]       = useState(farms.some(function(f){return f.id===initialFarmId;})?initialFarmId:(farms[0]?farms[0].id:""));
   useEffect(function(){if(!farms.some(function(f){return f.id===fid;}))setFid(farms[0]?farms[0].id:"");},[farms,fid]);
@@ -4227,6 +4601,15 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
   const [placement,setPlacement]=useState(null);
   const freeBedCount=Object.values(farmRidges).filter(b=>!extractVid(farmPlant[b.id])).length;
   const availableForPlan=freeBedCount>0;
+  function idleLabel(id){
+    return winterLabel(land,id)||(gp(id)?.past?.length||land.finished.has(id)?UX.finished:UX.plant);
+  }
+  function continueCrop(id){
+    const old=land.previous.get(id);
+    if(!old||extractVid(farmPlant[id]))return;
+    sp(id,old.vid,year,null,null,UX.continued,false,true);
+    closeSheet();
+  }
   function finishProposal(entry){
     if(!placement)return;
     const chosen=placement.proposal.find(item=>item.vid===entry.vid)||placement.proposal.find(item=>item.vid===workDraft.suggestedVid);
@@ -4234,10 +4617,10 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
     setPlacement(rest.length&&entry.year===year?{selected:rest.map(item=>item.vid),proposal:rest,saved:entry.vid}:null);
   }
   function openWork(rid,kind){closeSheet();setWorkDraft({rid:rid||null,kind:kind||"fertilizer",year});}
-  function saveWork(entry){
+  function saveWork({historyOnly,...entry}){
     if(workDraft?.suggestedVid){if(entry.kind==="plant")finishProposal(entry);else setPlacement(null);}
     if(entry.kind==="plant"){
-      sp(entry.rid,entry.vid,entry.year,entry.month,entry.day,[entry.amount?"量："+entry.amount:"",entry.note].filter(Boolean).join("\n"));
+      sp(entry.rid,entry.vid,entry.year,entry.month,entry.day,[entry.amount?"量："+entry.amount:"",entry.note].filter(Boolean).join("\n"),historyOnly);
     }else{
       var journal=(rawFarm.journal||[]).filter(e=>e.id!==entry.id).concat(entry);
       onUpdateFarm(Object.assign({},rawFarm,{journal}));
@@ -4280,19 +4663,19 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
     setPlantings(p=>{var fd={...p[fid]};Object.keys(fd).forEach(y=>{if(Number(y)>=year&&fd[y][rid])fd[y]={...fd[y],[id]:JSON.parse(JSON.stringify(fd[y][rid]))};});return {...p,[fid]:fd};});
     closeSheet();showToast("2区画に分けました",function(){setRidges(oldR);setPlantings(oldP);});
   }
-  function sp(rid, vid, plantYear, month, day, note){
+  function sp(rid, vid, plantYear, month, day, note,historyOnly=false,continued=false){
     const yr = plantYear || year;
-    var before=plantings;var recordedBed=bedsAt(ridges[fid],yr)[rid];showToast((recordedBed?recordedBed.name:"畝")+"に"+(VM[vid]?VM[vid].name:"野菜")+"を記録しました",function(){setPlantings(before);});
+    var before=plantings;var recordedBed=bedsAt(ridges[fid],yr)[rid];showToast(historyOnly?UX.savedHistory:(recordedBed?recordedBed.name:"畝")+"に"+(VM[vid]?VM[vid].name:"野菜")+"を記録しました",function(){setPlantings(before);});
     setPlantings(function(prev){
       const fd=prev[fid]||{}, fy=fd[yr]||{};
       var bed=bedsAt(ridges[fid],yr)[rid];
-      var incoming={vid,month:month||null,day:day||null,note:note||"",place:bed&&bed.name,geometry:bed&&Object.fromEntries(BED_GEOMETRY.map(k=>[k,bed[k]]))};
-      return {...prev,[fid]:{...fd,[yr]:{...fy,[rid]:appendPlanting(fy[rid],incoming)}}};
+      var incoming={vid,...(continued?{continued:true}:{}),month:month||null,day:day||null,note:note||"",place:bed&&bed.name,geometry:bed&&Object.fromEntries(BED_GEOMETRY.map(k=>[k,bed[k]]))};
+      return {...prev,[fid]:{...fd,[yr]:{...fy,[rid]:appendPlanting(fy[rid],incoming,historyOnly)}}};
     });
   }
 
   function cp(rid){
-    var now=new Date(),end={id:"work_"+Date.now(),kind:"end",rid,year,month:year===now.getFullYear()?now.getMonth()+1:null,day:year===now.getFullYear()?now.getDate():null,place:farmRidges[rid].name,name:(VM[extractVid(farmPlant[rid])]||{}).name||"",createdAt:Date.now()};
+    var now=new Date(),end={id:"work_"+Date.now()+"_"+Math.random().toString(36).slice(2,7),kind:"end",rid,year,month:year===now.getFullYear()?now.getMonth()+1:null,day:year===now.getFullYear()?now.getDate():null,place:farmRidges[rid].name,name:(VM[extractVid(farmPlant[rid])]||{}).name||"",createdAt:Date.now()};
     onUpdateFarm({...rawFarm,journal:(rawFarm.journal||[]).concat(end)});
     var before=plantings;showToast("栽培を終了しました。履歴は残っています",function(){setPlantings(before);});
     setPlantings(function(prev){
@@ -4427,7 +4810,7 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
   }
 
   /* ── ③ おまかせ一括畝引き ── */
-  function bulkCreateRidges(n, ori, lengthM, pathCm, edgeCm, individual) {
+  async function bulkCreateRidges(n, ori, lengthM, pathCm, edgeCm, individual) {
     var rw = pickerRidgeW || 60/(farm.cellCm||100);
     var plan = individual?(readShape(farm,ori,Math.round(rw*(farm.cellCm||100)),individual)?.plan||[]):plannedRidges(farm,ori,rw,n,lengthM,pathCm,edgeCm);
     if(Object.keys(farmRidges).length||plan.length!==n || plan.some(function(r){return !!ridgePlacementError(farm,r,farmRidges);})) return BED_TEXT.bounds;
@@ -4444,7 +4827,7 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
       count++;
     }
     if (newIds.length === 0) { showToast("⚠ 畝を引ける場所がありません"); return; }
-    const error=commitRidges({...ridges,[fid]:{...ridges[fid],...created}});
+    const error=await commitRidges({...ridges,[fid]:{...ridges[fid],...created}});
     if(error)return error;
     setShowRidgePicker(false);
     setPickerVid(null);
@@ -4701,15 +5084,15 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
                   style={{display:"flex",alignItems:"center",gap:10,width:"100%",padding:"12px 16px",border:"none",background:"transparent",cursor:"pointer",fontSize:14,color:C.ink,borderBottom:"1px solid "+C.inkLine,textAlign:"left"}}>
                   <span>🖨</span> 印刷する
                 </button>
-                <button onClick={function(e){e.stopPropagation();onExport();setLastBackup(new Date().toISOString().slice(0,10));setMenuOpen(false);}}
+                <button onClick={function(e){e.stopPropagation();showToast(UX.download+" · "+onExport());setLastBackup(localDate());setMenuOpen(false);}}
                   style={{display:"flex",alignItems:"center",gap:10,width:"100%",padding:"12px 16px",border:"none",background:showBackupNudge?"#fffbe6":"transparent",cursor:"pointer",fontSize:14,color:showBackupNudge?"#7a5800":C.ink,borderBottom:"1px solid "+C.inkLine,textAlign:"left",fontWeight:showBackupNudge?"bold":"normal"}}>
                   <span>💾</span>
-                  <span style={{flex:1}}>バックアップ</span>
-                  {showBackupNudge && <span style={{fontSize:14,background:"#d4a800",color:"#fff",padding:"2px 6px",borderRadius:10}}>推奨</span>}
+                  <span style={{flex:1}}>{UX.backup}</span>
+                  {showBackupNudge && <span aria-hidden="true" style={{fontSize:14,background:"#d4a800",color:"#28210b",padding:"2px 6px",borderRadius:10}}>推奨</span>}
                 </button>
                 <details style={{borderBottom:"1px solid "+C.inkLine}}><summary style={{padding:"12px 16px",minHeight:44,fontSize:14,cursor:"pointer"}}>記録の引き継ぎ・復元</summary>
                 <label style={{display:"flex",alignItems:"center",gap:10,width:"100%",padding:"12px 16px",cursor:"pointer",fontSize:14,color:C.ink,borderBottom:"1px solid "+C.inkLine}}>
-                  <span>📂</span> データを読込む
+                  <span>📂</span> {UX.restore}
                   <input type="file" accept=".json" onChange={function(e){e.stopPropagation();onImport(e);setMenuOpen(false);}} style={{display:"none"}}/>
                 </label>
                 <button onClick={onRestoreImport} style={{padding:14,fontSize:14,width:"100%"}}>読込前の記録に戻す</button></details>
@@ -4729,9 +5112,9 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
             <span style={{flex:1,fontSize:14,color:"#7a5800",fontFamily:HAND,letterSpacing:0.5,lineHeight:1.7}}>
               記録の控えを、ファイルで手元に残せます
             </span>
-            <button onClick={function(e){e.stopPropagation();onExport();setLastBackup(new Date().toISOString().slice(0,10));}}
-              style={{padding:"5px 12px",border:"1px solid #d4a800",background:"#d4a800",color:"#fff",fontSize:14,cursor:"pointer",fontFamily:SERIF,letterSpacing:1,flexShrink:0,whiteSpace:"normal",flexWrap:"wrap"}}>
-              控えを保存
+            <button onClick={function(e){e.stopPropagation();showToast(UX.download+" · "+onExport());setLastBackup(localDate());}}
+              style={{padding:"5px 12px",border:"1px solid #d4a800",background:"#d4a800",color:"#28210b",fontSize:14,cursor:"pointer",fontFamily:SERIF,letterSpacing:1,flexShrink:0,whiteSpace:"normal",flexWrap:"wrap"}}>
+              {UX.backup}
             </button>
           </div>
         )}
@@ -4775,7 +5158,8 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
             <div className="ledger-maphead" style={{marginBottom:8,display:"flex",alignItems:"center",gap:10}}>
               <span>畑の見取り図</span>
               <span>幅 {Number((farm.cols*(farm.cellCm||100)/100).toFixed(2))}m × 奥行き {Number((farm.rows*(farm.cellCm||100)/100).toFixed(2))}m</span>
-              <span>{document.documentElement.lang==="sw"?"Matuta: "+ridgeCount:document.documentElement.lang==="pl"?"Grządki: "+ridgeCount:document.documentElement.lang==="id"?ridgeCount+" bedengan":document.documentElement.lang==="en"?ridgeCount+" beds":ridgeCount+"区画"}</span>
+              <span>{areaText(farm.grid,farm.cellCm||100)}</span>
+              <span>{document.documentElement.lang==="sw"?"Matuta: "+ridgeCount:document.documentElement.lang==="pl"?"Grządki: "+ridgeCount:document.documentElement.lang==="id"?ridgeCount+" bedengan":document.documentElement.lang==="en"?ridgeCount+" beds":UX.beds.replace("{n}",ridgeCount)}</span>
             </div>
 
             {/* SVGフィールド + ズームコントロール */}
@@ -4845,7 +5229,7 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
             {ridgeCount > 0 && (
               <div className="ledger-list" style={{marginTop:20,maxWidth:500}}>
                 <div className="land-head"><SectionTitle>畝一覧</SectionTitle>
-                  {!editMode&&availableForPlan&&<button type="button" className="land-link land-plan-link" aria-label={LAND_TEXT.open} onClick={()=>setPlacement({})}><span className="bc-count">{LAND_TEXT.emptyCount.replace("{n}",freeBedCount)}</span><b>{LAND_TEXT.open}</b></button>}
+                  {!editMode&&availableForPlan&&<button type="button" className="land-link land-plan-link" aria-label={LAND_TEXT.open} onClick={()=>setPlacement({})}><span className="bc-count">{(Object.keys(farmRidges).some(id=>land.previous.has(id))?UX.candidates:LAND_TEXT.emptyCount).replace("{n}",freeBedCount)}</span><b>{LAND_TEXT.open}</b></button>}
                 </div>
                 {Object.values(farmRidges).map(function(ridge){
                   const pl=gp(ridge.id);
@@ -4853,7 +5237,7 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
                   const warn=checkRot(fid,ridge.id,year,plantings,soil,farmRidges,land);
                   const isSel=selRid===ridge.id;
                   return (
-                    <button key={ridge.id} aria-label={ridge.name+" "+(vg?vg.name:"野菜未登録")+(warn?" "+(warn==="danger"?LAND_TEXT.repeat3:LAND_TEXT.repeat2):"")} aria-pressed={ledgerDesktop?previewRidge&&previewRidge.id===ridge.id:isSel}
+                    <button key={ridge.id} aria-label={ridge.name+" "+(vg?vg.name:idleLabel(ridge.id))+(warn?" "+(warn==="danger"?LAND_TEXT.repeat3:LAND_TEXT.repeat2):"")} aria-pressed={ledgerDesktop?previewRidge&&previewRidge.id===ridge.id:isSel}
                       onClick={function(e){e.stopPropagation();selectLedgerRidge(ridge.id);}}
                       style={{display:"flex",alignItems:"center",gap:12,padding:"11px 10px",marginBottom:4,cursor:"pointer",background:isSel?C.indigoPale:C.paper2,border:"1px solid "+(isSel?C.indigo:C.inkLine),borderRadius:3,transition:"all .1s"}}>
                       <div style={{width:42,height:42,border:"2px solid "+(vg?C.inkLine:C.indigo),background:vg?C.paper:C.indigoPale,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,borderRadius:2}}>
@@ -4862,10 +5246,10 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
                       <div style={{flex:1,minWidth:0}}>
                         <div style={{fontSize:14,letterSpacing:1,color:isSel?C.indigo:C.ink}}>{ridge.name}</div>
                         {vg ? (
-                          <div style={{fontSize:14,color:C.indigo,fontFamily:HAND,marginTop:2}}>{vg.name}　{vg.family}{pl.month?(document.documentElement.lang!=="ja"?" · "+"植付"+" "+cropDate(null,pl.month,pl.day):"　"+pl.month+"月植付"):""}</div>
+                          <div style={{fontSize:14,color:C.indigo,fontFamily:HAND,marginTop:2}}><span className="ux-word">{vg.name}</span> <span className="ux-word">{vg.family}</span> <span className="ux-word">{pl.continued?UX.continued:pl.month?(document.documentElement.lang!=="ja"?" · "+"植付"+" "+cropDate(null,pl.month,pl.day):"　"+pl.month+"月植付"):""}</span></div>
                         ) : (
                           <div style={{fontSize:14,color:C.indigo,fontFamily:SERIF,marginTop:3,fontWeight:"bold",letterSpacing:1}}>
-                            野菜の記録はまだありません
+                            {idleLabel(ridge.id)}
                           </div>
                         )}
                       </div>
@@ -4880,7 +5264,7 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
             )}
             </div>
             <aside className="ledger-aside" aria-label="選んだ畝の記録" aria-live="polite">
-              {previewRidge?<Fragment><small>{previewRidge.name}の記録</small><h2>{previewVeg?previewVeg.name:"野菜の記録はまだありません"}</h2>{previewVeg&&<VeggieStamp id={previewVeg.id} size={88}/>}
+              {previewRidge?<Fragment><small>{previewRidge.name}の記録</small><h2>{previewVeg?previewVeg.name:idleLabel(previewRidge.id)}</h2>{previewVeg&&<VeggieStamp id={previewVeg.id} size={88}/>}
                 <dl><div><dt>植えた日</dt><dd>{previewPlant&&previewPlant.month?cropDate(null,previewPlant.month,previewPlant.day):"未記入"}</dd></div><div><dt>畝の幅</dt><dd>{Number(((previewRidge.ridgeW||RWIDTH)*(farm.cellCm||100)).toFixed(1))}cm</dd></div><div><dt>畝の長さ</dt><dd>{Number((previewRidge.gl*(farm.cellCm||100)/100).toFixed(2))}m</dd></div></dl>
                 <button onClick={function(){setSelRid(previewRidge.id);setTab("plant");}}>野菜・記録を開く</button><p>畝や畝一覧を押すと、ここに記録が表示されます。</p>
               </Fragment>:<Fragment><h2>最初の畝を作る</h2><p>「畝を引く」から、向き・幅・位置を選べます。</p><button onClick={openRidgePicker}>＋ 畝を作る</button></Fragment>}
@@ -4894,7 +5278,7 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
 
       </div>
       <div ref={bottomBarRef} className="ledger-bottom" onClick={e=>e.stopPropagation()}>
-        {toast && !showRidgePicker && !workDraft && !editFarm && !editBed && !selRid && <div className="action-notice">
+        {toast && !writing && !showRidgePicker && !workDraft && !editFarm && !editBed && !selRid && <div className="action-notice">
           <span role="status">{saveError&&toast.undo?"この端末に保存できていません。バックアップで記録を残してください。":toast.msg}</span>
           <button aria-label="通知を閉じる" onClick={()=>setToast(null)}>×</button>
           {toast.undo&&canUndo&&<button onClick={()=>{onUndo();setToast(null);clearTimeout(toastTimer.current);}}>もとに戻す</button>}
@@ -4902,9 +5286,9 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
         </div>}
         <div className="journal-toolbar">
           {mainTab==="map"&&editMode?<><button className="journal-primary" onClick={openRidgePicker}>＋ 畝を作る</button><button onClick={()=>setEditFarm(true)}>畑の形・目印</button><button onClick={()=>{setEditMode(false);setS1(null);setHov(null);}}>編集を終える</button></>:<>
-          {mainTab==="map"&&ridgeCount===0&&<button className="journal-primary" onClick={openRidgePicker}>＋ 畝を作る</button>}
-          <button className={mainTab==="map"&&ridgeCount===0?"":"journal-primary"} onClick={()=>openWork(null)}>＋ 作業を記録</button>
-          {mainTab==="map"&&<button onClick={()=>{closeSheet();setEditMode(true);}}>畑を編集</button>}
+          {mainTab==="map"&&ridgeCount===0&&<button className="journal-primary" aria-label="＋ 畝を作る" onClick={openRidgePicker}>{viewportWidth/uiScale<350?UX.make:"＋ 畝を作る"}</button>}
+          <button aria-label="＋ 作業を記録" className={mainTab==="map"&&ridgeCount===0?"":"journal-primary"} onClick={()=>openWork(null)}>{viewportWidth/uiScale<350&&ridgeCount===0?UX.log:"＋ 作業を記録"}</button>
+          {mainTab==="map"&&<button aria-label="畑を編集" onClick={()=>{closeSheet();setEditMode(true);}}>{viewportWidth/uiScale<350&&ridgeCount===0?UX.edit:"畑を編集"}</button>}
           </>}
           <GardenProgress entries={timeline} layoutKey={mainTab+"-"+editMode+"-"+ridgeCount} scale={uiScale}/>
         </div>
@@ -4937,10 +5321,10 @@ function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, r
         />
       )}
 
-      {workDraft&&<WorkForm index={land} timeline={timeline} legacy={soil[fid]} byYear={plantings[fid]} onLand={(initial,candidate)=>setLandView({initial,candidate})}
-        onPlan={(next,vid,rid)=>{setPlacement(next);setWorkDraft({...workDraft,kind:"plant",suggestedVid:vid,rid});}} farm={rawFarm} beds={ridges[fid]||{}} initial={workDraft} onSave={saveWork} onClose={()=>setWorkDraft(null)} onSaveLayout={saveSnapshot} canSaveLayout={!hasSavedLayout||saveError} layoutSaveError={saveError} layoutSaveLabel={year===cy?HISTORY_LABELS.save:HISTORY_LABELS.pastSave.replace("{year}",year)}/> }
+      {workDraft&&<WorkForm multiple={farms.length>1} index={land} timeline={timeline} legacy={soil[fid]} byYear={plantings[fid]} onLand={(initial,candidate)=>setLandView({initial,candidate})}
+        onPlan={(next,vid,rid)=>{setPlacement(next);setWorkDraft({...workDraft,kind:"plant",suggestedVid:vid,rid});}} farm={rawFarm} beds={ridges[fid]||{}} initial={workDraft} onSave={saveWork} onClose={()=>setWorkDraft(null)} onSaveLayout={saveSnapshot} canSaveLayout={!hasSavedLayout||saveError} layoutSaveError={saveError} writing={writing} layoutSaveLabel={year===cy?HISTORY_LABELS.save:HISTORY_LABELS.pastSave.replace("{year}",year)}/> }
       {selRid && selRidgeObj && (
-        <RidgeSheet key={selRid} land={land}
+        <RidgeSheet idle={idleLabel(selRid)} onContinue={()=>continueCrop(selRid)} key={selRid} land={land}
           editable={editMode} entries={timeline.filter(e=>entryAtBed(e,selRid,ridges[fid]||{}))} onRecord={kind=>openWork(selRid,kind)} onEditEntry={e=>{closeSheet();setWorkDraft(e);}} onRemoveEntry={removeWork}
           ridge={selRidgeObj} year={year} farmId={fid} cellCm={farm&&farm.cellCm} plantings={plantings}
           soil={soil} farmRidges={farmRidges}
@@ -5019,7 +5403,8 @@ const FAQ_DATA = [
         "q": "育てている野菜を記録したいです。植えた日を忘れていても大丈夫ですか？",
         "a": [
           "畝を押して「野菜を植えた」を選びます。野菜と日付を選んで「記録を残す」を押してください。「作業を記録」で場所と「野菜を植えた」を選ぶ方法もあります。",
-          "日付は最初に今日が入ります。以前に植えたものは日付を変更してください。月日を忘れた場合は「月日が分からない」を選び、年だけでも残せます。",
+          "今年の記録には、最初に今日の日付が入ります。別の年は、年だけでも記録できます。「月日が分からない」を外すと、日付を指定できます。",
+          "前年からまだ育てている野菜は、翌年の畝を押して「栽培を続ける」を選びます。すでに収穫が済んでいれば、そのまま新しい野菜を記録できます。",
           "休ませている畝は、野菜を登録しなくても大丈夫です。分かるところから少しずつ記録していきましょう。"
         ]
       },
@@ -5091,13 +5476,13 @@ const FAQ_DATA = [
           "作業は「記録を残す」、訂正は「訂正を保存」で確定します。畑や畝の変更も確定すると自動で保存します。入力途中の内容はまだ保存されていません。",
           "「作業を記録」を開き、画面下の「配置図を保存」を押すと、あとで配置を変えても、その図を見返せます。作業内容の入力は不要です。同じ配置図が保存済みなら、このボタンは表示されません。「これまでの記録」→「以前の畑の図」で年を選んで確認できます。通常の記録は自動保存されます。",
           "「これまでの記録」では、年を選ぶと畝ごとの記録が表示されます。下線は記録した時期を表し、記録を押すと詳しい内容を確認できます。畑全体への施肥やメモは各畝に表示し、量は全体の合計として扱います。",
-          "作付け・作業・畑の図は同じ端末内に保存されます。端末の故障や機種変更に備え、「バックアップ」で控えも残しておくと安心です。"
+          "作付け・作業・畑の図は同じ端末内に保存されます。端末の故障や機種変更に備え、「バックアップを保存」で控えも残しておくと安心です。"
         ]
       },
       {
         "q": "大切な記録をなくさないよう、控えを残したいです",
         "a": [
-          "「メニュー」→「バックアップ」を押すと、畑と記録をまとめたファイルが保存されます。このファイルが記録の控えになります。中身を開いたり編集したりする必要はありません。",
+          "「メニュー」→「バックアップを保存」を押すと、畑と記録をまとめたファイルが保存されます。このファイルが記録の控えになります。中身を開いたり編集したりする必要はありません。",
           "保存先は、端末の「ダウンロード」などで確認できます。ファイル名は「hatakebo_backup_日付.json」です。見つからないときは、ブラウザのダウンロード一覧も見てみてください。",
           "大きな変更や機種変更の前には、ぜひ控えを取っておきましょう。パソコンや外部の保存先にもコピーしておくと、元の端末が使えなくなったときにも役立ちます。"
         ]
@@ -5109,9 +5494,9 @@ const FAQ_DATA = [
           {
             "type": "ol",
             "items": [
-              "今までの端末で「メニュー」→「バックアップ」を押す",
+              "今までの端末で「メニュー」→「バックアップを保存」を押す",
               "保存されたファイルを、使いたい端末へコピーする",
-              "その端末でハタケボを開き、「メニュー」の「記録の引き継ぎ・復元」を押して項目を開き、「データを読込む」からファイルを選ぶ",
+              "その端末でハタケボを開き、「メニュー」の「記録の引き継ぎ・復元」を押して項目を開き、「バックアップから戻す」からファイルを選ぶ",
               "置き換えの確認内容を読んで、読み込みを進める"
             ]
           },
@@ -5147,7 +5532,7 @@ const FAQ_DATA = [
           "畑や野菜の記録を変更した後は、「メニュー」→「直前の操作を戻す」で、新しい変更から順に戻せます。案内に「もとに戻す」が出ているときは、そこからも取り消せます。戻せる変更があるときに表示されます。",
           "最近の変更は5回分まで同じ端末・同じブラウザに残るので、ページを開き直した後にも戻せます。畑をすべて削除してしまった場合も、最初の畑を登録する画面に戻すためのボタンが表示されます。",
           "野菜を選び間違えたときは、取り消してから選び直してください。別の野菜で登録し直すと「植え替え」として前の野菜が履歴に残るためです。",
-          "空き容量が少ないと、残せる取り消し履歴が少なくなることがあります。もっと前の記録や端末の故障に備えるには、「バックアップ」で控えを残しておくと安心です。"
+          "空き容量が少ないと、残せる取り消し履歴が少なくなることがあります。もっと前の記録や端末の故障に備えるには、「バックアップを保存」で控えを残しておくと安心です。"
         ]
       },
       {
@@ -5155,13 +5540,13 @@ const FAQ_DATA = [
         "a": [
           "記録を保存したときと同じ端末・同じブラウザで開いているか、まず確認してみてください。メールなどのアプリ内で開いた場合は、普段のブラウザで開くと見つかることがあります。畑のタブや表示中の年も確認してください。",
           "いつもと違うアドレスや確認用ページでは、保存先が別になります。普段使っているハタケボのアドレスから開いてみてください。",
-          "それでも見つからないときは、保存してあるバックアップを「データを読込む」から戻せます。ブラウザのデータ消去やプライベートモードで記録が失われ、控えもない場合は復元できないため、残っている画面やファイルを消さずに確認しましょう。"
+          "それでも見つからないときは、保存してあるバックアップを「バックアップから戻す」から戻せます。ブラウザのデータ消去やプライベートモードで記録が失われ、控えもない場合は復元できないため、残っている画面やファイルを消さずに確認しましょう。"
         ]
       },
       {
         "q": "「データを保存できません」と出ました。どうすればよいですか？",
         "a": [
-          "まず画面を閉じずに、「メニュー」→「バックアップ」で今の記録をファイルに残してください。保存先にファイルがあることを確認してから、次の操作へ進みましょう。",
+          "まず画面を閉じずに、「メニュー」→「バックアップを保存」で今の記録をファイルに残してください。保存先にファイルがあることを確認してから、次の操作へ進みましょう。",
           "端末の空き容量が少ない場合や、ブラウザが保存を制限している場合に起こることがあります。空き容量やブラウザの設定を確認してください。プライベートモードで使っていた場合は、通常の画面で開いて控えを読み込めます。",
           "記録の控えが取れるまでは、ブラウザのデータを消さないようにしてください。"
         ]
@@ -5384,7 +5769,7 @@ function SnapMiniMap({ farm, ridges, plantings }) {
 /* ══════════════════════════════════════
    畝ボトムシート
 ══════════════════════════════════════ */
-function RidgeSheet({ land,onLand, editable, entries, onRecord, onEditEntry, onRemoveEntry, ridge, year, farmId, cellCm, plantings, soil, farmRidges, planting, history, tab, onTabChange, initMonth, initDay, onEdit, onSplit, onRename, onSelect, onClear, onDelete, onClose }) {
+function RidgeSheet({ idle,onContinue,land,onLand, editable, entries, onRecord, onEditEntry, onRemoveEntry, ridge, year, farmId, cellCm, plantings, soil, farmRidges, planting, history, tab, onTabChange, initMonth, initDay, onEdit, onSplit, onRename, onSelect, onClear, onDelete, onClose }) {
   const sheetRef=useRef(null);
   useEffect(function(){var old=document.activeElement;sheetRef.current.focus();return function(){if(old&&old.isConnected)old.focus();};},[]);
   var cm = cellCm || 100;
@@ -5426,7 +5811,7 @@ function RidgeSheet({ land,onLand, editable, entries, onRecord, onEditEntry, onR
                 <VeggieStamp id={vg.id} size={44}/>
               </div>
             ) : (
-              <div style={{width:52,height:52,display:"flex",alignItems:"center",justifyContent:"center",border:"1px dashed "+C.inkLine,color:C.inkFaint,fontSize:22}}>空</div>
+              <div style={{width:52,height:52,display:"flex",alignItems:"center",justifyContent:"center",border:"1px dashed "+C.inkLine,color:C.inkFaint,fontSize:22}}>{land.previous.has(ridge.id)?"—":"空"}</div>
             )}
             <div>
               {editName ? (
@@ -5443,7 +5828,7 @@ function RidgeSheet({ land,onLand, editable, entries, onRecord, onEditEntry, onR
                 </div>
               )}
               <div style={{fontSize:14,color:C.inkFaint,marginTop:3,fontFamily:HAND}}>
-                {vg ? vg.name+(vg.family?"（"+vg.family+"）":"") : "野菜の記録なし"}
+                {vg ? vg.name+(vg.family?"（"+vg.family+"）":"") : idle}
               </div>
               <div style={{fontSize:14,color:C.inkFaint,marginTop:2,fontFamily:HAND}}>{ridgeSizeLabel(ridge)}</div>
               {vg && planting && planting.month && (
@@ -5479,6 +5864,7 @@ function RidgeSheet({ land,onLand, editable, entries, onRecord, onEditEntry, onR
         {tab!=="history"&&<div className="work-overview">
           
           {vg&&vg.custom&&<p className="journal-help">名前だけで残せます。自由入力の野菜は連作判定の対象外です。</p>}
+          {!vg&&land.previous.has(ridge.id)&&<button className="journal-primary" type="button" style={{...EDIT_STYLE,marginBottom:12}} onClick={onContinue}>{UX.carry.replace("{crop}",()=>land.previous.get(ridge.id).name)}</button>}
           <div className="journal-actions"><button className="journal-primary" onClick={()=>onRecord("plant")}>野菜を植えた</button><button onClick={()=>onRecord("fertilizer")}>作業を記録</button></div>
           {vg&&<section className="finish-growing" style={{marginTop:20}}><h3 style={{fontSize:16,margin:"0 0 8px"}}>栽培を終える</h3><p>前の野菜を履歴に残し、地図を空欄にします。</p><button style={{minHeight:44,padding:"10px 16px",fontSize:16,cursor:"pointer"}} onClick={onClear}>栽培を終了する</button></section>}
         </div>}
@@ -5752,7 +6138,7 @@ async function buildHatakeboDiary(model, helpers, title="", memo="") {
     for(let i=0;i<=Math.max(1,parts.length);i++)svg+='<path d="M0 '+(top+i*lane)+'H640" stroke="#e3e7de" stroke-width="0.7"/>';
     parts.forEach((p,i)=>{
       const x=p.entry,cat=category(x),y=top+i*lane+17,col=colors[cat]||colors.note;
-      const verb=t.verbs[cat]||t.record;
+      const verb=x.continued?UX.continued:t.verbs[cat]||t.record;
       const name=x.name?Array.from(x.name).slice(0,10).join('')+(Array.from(x.name).length>10?'…':''):'';
       const label=(name?name+' · ':'')+verb+(p.part?' ('+t.continued+')':'');
       const tw=Array.from(label).reduce((n,c)=>n+(/[\x00-\x7f]/.test(c)?6:11),0);
@@ -5806,7 +6192,7 @@ async function buildHatakeboDiary(model, helpers, title="", memo="") {
       let parts=[],continued=false;
       const appendGroup=()=>{content+=groupHTML(group,parts,continued);parts=[];continued=true;};
       for(const entry of group.entries){
-        const full=(helpers.workTypes[entry.kind]||t.record)+(entry.name?'：'+entry.name:'')+(entry.amount?' （'+(entry.shared?t.total:t.amount)+'：'+entry.amount+'）':'')+(entry.note?'\n'+entry.note:'');
+        const full=(entry.continued?UX.continued:helpers.workTypes[entry.kind]||t.record)+(entry.name?'：'+entry.name:'')+(entry.amount?' （'+(entry.shared?t.total:t.amount)+'：'+entry.amount+'）':'')+(!entry.continued&&entry.note?'\n'+entry.note:'');
         let rest=Array.from(full),part=0;
         while(rest.length){
           const next={entry,text:rest.join(''),part};
