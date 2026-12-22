@@ -303,11 +303,20 @@ function vegetableBox(index) {
   var c=index%6,r=Math.floor(index/6);
   return [xs[c],ys[r],xs[c+1]-xs[c],ys[r+1]-ys[r]].join(" ");
 }
+function subscribeArt(update){
+  window.addEventListener('hatakebo-art',update);
+  return ()=>window.removeEventListener('hatakebo-art',update);
+}
+function useArtwork(key){
+  return React.useSyncExternalStore(subscribeArt,()=>window[key]);
+}
 function VegetableImage({id,size,x,y}) {
+  useArtwork('HATAKEBO_VEGETABLE_ATLAS');useArtwork('HATAKEBO_EXTRA_VEGETABLES');
   var index=VEGETABLE_ORDER.indexOf(id), s=size||32;
   var extra=(window.HATAKEBO_EXTRA_VEGETABLES||{})[id];
   if(extra)return <svg x={x} y={y} width={s} height={s} viewBox="0 0 192 192" role="img" aria-label={VM[id].name} style={{display:"inline-block",verticalAlign:"middle",flexShrink:0,pointerEvents:"none"}}><image href={extra} width="192" height="192"/></svg>;
-  if(index<0)return null;
+  if(index<0&&!VM[id])return null;
+  if(index<0||!window.HATAKEBO_VEGETABLE_ATLAS)return <svg x={x} y={y} width={s} height={s} aria-label={VM[id]?.name} style={{flexShrink:0}}/>;
   var box=vegetableBox(index).split(" ").map(Number);
   return <svg x={x} y={y} width={s} height={s} viewBox={vegetableBox(index)} preserveAspectRatio="xMidYMid meet" role="img" aria-label={VM[id].name} style={{display:"inline-block",verticalAlign:"middle",flexShrink:0,pointerEvents:"none",overflow:"hidden"}}>
     <svg x={box[0]} y={box[1]} width={box[2]} height={box[3]} viewBox={vegetableBox(index)} overflow="hidden">
@@ -496,7 +505,7 @@ function GridPreview({ rows, cols, grid, size, gap }) {
 function saveWithRecovery(current,history) {
   var kept=history.slice(-5);
   for(;;){
-    try {localStorage.setItem("hatakebo_data",JSON.stringify(Object.assign({},current,{recovery:kept})));return {saved:true,history:kept};}
+    try {const raw=JSON.stringify({...current,recovery:kept});localStorage.setItem("hatakebo_data",raw);return {saved:true,history:kept,raw};}
     catch(e){if(!kept.length)return {saved:false,history:history};kept.shift();}
   }
 }
@@ -876,14 +885,35 @@ function HatakeApp({initialData,initialRecovery}) {
     setFarms(d.farms);setPlantings(d.plantings);setRidges(normalizeRidges(d.ridges));setSnapshots(d.snapshots);setSoil(d.soil);
     if(d.farms.length){setActiveFarmId(d.farms[0].id);setScreen("map");}
   }
+
+  const recordRevision=useRef(null);
   const [saveError, setSaveError] = useState(false);
+  // Commit one complete batch before closing the picker. A failed write leaves
+  // both the previous state and its recovery stack available for a retry.
+  function commitRidges(next){
+    const current={schemaVersion:2,farms,plantings,ridges:next,snapshots,soil};
+    const history=historyRef.current.concat(previousRef.current).slice(-5);
+    try{
+      if(localStorage.getItem("hatakebo_data")!==recordRevision.current)return BED_TEXT.stale;
+      window.HatakeboRecordSafety.validate(current);
+    }catch(e){return BED_TEXT.saveFail;}
+    const result=saveWithRecovery(current,history);
+    if(!result.saved)return BED_TEXT.saveFail;
+    recordRevision.current=result.raw;
+    previousRef.current=current;
+    historyRef.current=result.history;
+    setRecoveryLimited(result.history.length<history.length);
+    setUndoCount(result.history.length);setSaveError(false);setRidges(next);
+    return null;
+  }
   useEffect(function(){
     var current={schemaVersion:2,farms,plantings,ridges,snapshots,soil};
+    if(Object.keys(current).every(k=>previousRef.current?.[k]===current[k])&&!undoingRef.current)return;
     if(previousRef.current&&!undoingRef.current){historyRef.current.push(previousRef.current);historyRef.current=historyRef.current.slice(-5);}
     previousRef.current=current;undoingRef.current=false;
     var result=saveWithRecovery(current,historyRef.current);
     setRecoveryLimited(result.saved&&result.history.length<historyRef.current.length);
-    if(result.saved)historyRef.current=result.history;
+    if(result.saved){historyRef.current=result.history;recordRevision.current=result.raw;}
     setUndoCount(historyRef.current.length);setSaveError(!result.saved);
   }, [farms, plantings, ridges, snapshots, soil]);
 
@@ -961,7 +991,7 @@ function HatakeApp({initialData,initialRecovery}) {
           「⋯」メニューからバックアップを取ってください。
         </div>
       )}
-      <FarmMap farms={farms} plantings={plantings} setPlantings={setPlantings} ridges={ridges} setRidges={setRidges}
+      <FarmMap recordRevision={recordRevision} commitRidges={commitRidges} farms={farms} plantings={plantings} setPlantings={setPlantings} ridges={ridges} setRidges={setRidges}
         initialFarmId={activeFarmId} onActiveFarmChange={setActiveFarmId}
         snapshots={snapshots} setSnapshots={setSnapshots} soil={soil} setSoil={setSoil}
         onRenameFarm={function(fid, name){ setFarms(function(prev){ return prev.map(function(f){ return f.id===fid ? Object.assign({},f,{name:name}) : f; }); }); }}
@@ -1007,6 +1037,7 @@ function landmarkIndex(item) {
   var i=LM_TYPES.findIndex(function(t){return item&&(t.id===item.id||t.icon===item.icon);});return i<0?5:i;
 }
 function LandmarkImage({item,size,x,y}) {
+  useArtwork('HATAKEBO_LANDMARK_ATLAS');
   var i=landmarkIndex(item), n=size||26;
   return <svg x={x===undefined?undefined:x-n/2} y={y===undefined?undefined:y-n/2} width={n} height={n} viewBox={(i%3)+" "+Math.floor(i/3)+" 1 1"} role="img" aria-label={item&&(item.memo||item.label)||"目印"} style={{display:"inline-block",verticalAlign:"middle",pointerEvents:"none",overflow:"hidden",flexShrink:0}}><image href={window.HATAKEBO_LANDMARK_ATLAS} width="3" height="2" preserveAspectRatio="none"/></svg>;
 }
@@ -2146,7 +2177,931 @@ function plannedRidges(farm, ori, width, count, lengthM, pathCm, edgeCm) {
   var used=count*width+(count-1)*gap, start=(cross-used)/2+width/2;
   return Array.from({length:count},function(_,i){var p=start+i*(width+gap);return {orientation:ori,gx:ori==="H"?length/2:p,gy:ori==="H"?p:length/2,gl:requested,ridgeW:width};});
 }
-function RidgePicker({ farm, farmRidges, year, pickerOri, setPickerOri, pickerA, setPickerA, pickerStart, setPickerStart, pickerEnd, setPickerEnd, onConfirm, onCancel, isInvalid, pickerVid, setPickerVid, pickerRidgeW, setPickerRidgeW, onBulkConfirm }) {
+
+// Layout suggestions only edit the existing draft. Walking analysis is read-only.
+const BED_TOOLS = {suggestions:true, paths:true};
+const BULK_WIDTHS = [30,60,90,120];
+const BULK_PATHS = [30,40,60,80];
+const BULK_LIMIT = 15;
+const BED_TEXT = {
+  "open": "配置案を見てみる",
+  "hint": "今の設定と、畝の広さや通路幅を比べられます。",
+  "title": "配置を比べる",
+  "back": "変更せず戻る",
+  "apply": "この設定を反映する",
+  "before": "現在の設定",
+  "undo": "反映前の設定に戻す",
+  "undoAsk": "反映後の調整も取り消しますか？",
+  "keep": "調整を続ける",
+  "reset": "元に戻す",
+  "applied": "設定を反映しました。まだ畝は作っていません。",
+  "bounds": "畑に収まる長さ・幅・本数を入力してください。",
+  "stale": "畑の情報が変わりました。ページを開き直して、もう一度お試しください。",
+  "saveFail": "保存できませんでした。内容を確認して再試行してください。",
+  "capacity": "たくさん育てたい",
+  "balance": "バランスをとりたい",
+  "access": "通路を広くしたい",
+  "only": "条件に合う配置",
+  "near": "通路幅の差が5cm未満のため1案にまとめました。",
+  "conditions": "条件を変える",
+  "path": "最小通路幅",
+  "inside": "区画内の最小幅",
+  "reach": "手の届く距離",
+  "axis": "畝の向き",
+  "auto": "自動（縦・横）",
+  "V": "縦畝",
+  "H": "横畝",
+  "n": "本数",
+  "area": "栽培面積",
+  "plants": "株数",
+  "areaMode": "面積で比較",
+  "cropMode": "株数で比較",
+  "spacing": "株間",
+  "row": "条間",
+  "side": "左右の余白（長辺側）",
+  "end": "両端の余白（短辺側）",
+  "seed": "同じ野菜を植える場合の目安です。種袋などで間隔を確かめてください。",
+  "example": "計算例を入れる",
+  "used": "計算例を使用中",
+  "formula": "本数 × 1本の条数 × 1条の株数",
+  "recalc": "この条件で再計算",
+  "range": "範囲内の整数で入力してください。例",
+  "scope": "四方に通路を残し、設定できる寸法で比べます。通路の探索は80cmまで。80cm以上を指定した場合はその幅だけを調べます。",
+  "different": "現在の設定は比較条件と異なります。",
+  "same": "比較した案は今の配置と同じです。",
+  "none": "条件に合う配置がありません。条件を変えるか、手動で置いてください。",
+  "noCrop": "この間隔では株を置けません。面積で比較できます。",
+  "delta": "現在の設定との差",
+  "unchanged": "変化なし",
+  "walk": "通り道を確認",
+  "returnEdit": "畑の編集に戻る",
+  "assumed": "入口は下辺全体と仮定",
+  "changeGate": "入口・通路幅を変える",
+  "edge": "入口がある辺",
+  "N": "上",
+  "S": "下",
+  "W": "左",
+  "E": "右",
+  "fromLeft": "左端から",
+  "fromTop": "上端から",
+  "span": "入口の幅",
+  "whole": "辺全体を使う",
+  "outside": "入口が辺を越えています。",
+  "gate": "入口",
+  "pass": "通れる範囲",
+  "work": "作業できる畝",
+  "hard": "届きにくい部分",
+  "free": "通れない空き地",
+  "details": "畝ごとの内訳",
+  "closed": "この入口からは指定幅で入れません。入口の位置と幅を確認してください。",
+  "failed": "この図では確認できません。畑の配置は変わっていません。",
+  "loading": "通れる範囲を調べています…",
+  "method": "指定幅の正方形が通り、畝の縁から手が届く範囲を平面図で試算します。外周の外側、傾斜、葉の張り出し、道具の旋回は含みません。実際の幅もお確かめください。",
+  "fractional": "畝の位置や大きさに1cm未満の端数があるため、通り道を正確に計算できません。今の配置はそのまま使えます。",
+  "individual": "畝ごとに調整",
+  "editOne": "調整する畝",
+  "length": "長さ",
+  "omit": "{n}番畝をこの案から外す",
+  "checkShape": "各畝の長さと位置を確認してください。畝同士や使わないマスには重ねられません。",
+  "skipBase": "今の配置は使わないマスに重なります。条件に合う案だけを表示します。",
+  "shapeHint": "指定した辺全体を入口として、各畝に手が届く案を探します。",
+  "equal": "一括設定に切り替える",
+  "widthAll": "すべての畝の幅",
+  "switchAsk": "個別の調整をやめて一括設定に戻りますか？",
+  "entryHint": "入口",
+  "perBed": "畝ごとの株数"
+};
+const bedNumber=(n,places=0)=>n.toLocaleString(document.documentElement.lang,{minimumFractionDigits:places,maximumFractionDigits:places});
+const bedArea=a=>a>0&&a<100?"< "+bedNumber(.01,2)+" m²":bedNumber(Math.round(a/100)/100,2)+" m²";
+const plotSize=f=>({width:f.cols*(f.cellCm||100),height:f.rows*(f.cellCm||100)});
+const fullPlot=f=>f.grid.every(row=>row.every(Boolean));
+function bedBox(r,cell){
+  const b=ridgeBBox(r);
+  function clean(n){return Math.round(n*cell*1e7)/1e7;}
+  return {x:clean(b.xa),y:clean(b.ya),w:clean(b.xb-b.xa),h:clean(b.yb-b.ya)};
+}
+function sameBeds(a,b){
+  return a.axis===b.axis&&a.beds.length===b.beds.length&&a.beds.every((r,j)=>
+    ['x','y','w','h'].every(k=>r[k]===b.beds[j][k]));
+}
+function readBulk(farm,d){
+  const cell=farm.cellCm||100;
+  const length=d.length===null?Math.min(3,Math.floor((d.axis==='V'?farm.rows:farm.cols)*cell-2*d.rim+1e-6)/100):batchLengthValue(d.length);
+  const plan=plannedRidges(farm,d.axis,d.width,d.n,length,d.gap,d.rim);
+  if(!plan.length||plan.some(r=>ridgePlacementError(farm,r,{})))return null;
+  const beds=plan.map(r=>bedBox(r,cell));
+  const {width,height}=plotSize(farm);
+  let p=Infinity;
+  beds.forEach(({x,y,w,h},j)=>{
+    p=Math.min(p,x,y,width-x-w,height-y-h);
+    const prev=beds[j-1];
+    if(prev)p=Math.min(p,d.axis==='V'?x-prev.x-prev.w:y-prev.y-prev.h);
+  });
+  const b=Math.round(d.width*cell),l=Math.round(length*100);
+  return {axis:d.axis,b,l,n:d.n,p:Math.round(p*1e7)/1e7,beds,area:b*l*d.n,external:d.rim===0};
+}
+function proposalDraft(farm,v){
+  // The manual control reserves at least 40 cm. Actual margins follow from
+  // the centred preview, including the extra space around shorter beds.
+  if(v.n>BULK_LIMIT||!BULK_WIDTHS.includes(v.b)||!BULK_PATHS.includes(v.p)||v.p<40)return null;
+  const draft={axis:v.axis,width:v.b/(farm.cellCm||100),n:v.n,length:String(v.l/100),gap:v.p,rim:40,
+    a:Math.ceil((v.axis==='H'?farm.rows:farm.cols)/2),start:1,end:v.axis==='H'?farm.cols:farm.rows};
+  const preview=readBulk(farm,draft);
+  return preview&&preview.p===v.p&&sameBeds(preview,v)?draft:null;
+}
+const BedPlanner=(()=>{
+  function check(ok){if(!ok)throw new RangeError('INVALID_INPUT')}
+  const integer=(n,a,b)=>Number.isInteger(n)&&n>=a&&n<=b
+  function validate(i){
+    check(i && integer(i.width,50,1500)&&integer(i.height,50,1500))
+    check(integer(i.minPath,30,100)&&integer(i.reach,20,70)&&['auto','V','H'].includes(i.axis))
+    if(i.crop!==null){
+      const c=i.crop
+      check(c&&integer(c.spacing,1,1500)&&integer(c.row,1,1500)&&integer(c.side,1,750)&&integer(c.end,1,750))
+    }
+  }
+  function fit(length,edge,step){return length<2*edge?0:1+Math.floor((length-2*edge)/step)}
+  function boxes(i,v){
+    return Array.from({length:v.n},(_,j)=>{
+      const a=v.left+j*(v.b+v.p)
+      return v.axis==='V'?{x:a,y:v.p,w:v.b,h:v.l}:{x:v.p,y:a,w:v.l,h:v.b}
+    })
+  }
+  function* enumerate(i){
+    validate(i)
+    for(const axis of ['V','H']){
+      if(i.axis!=='auto'&&i.axis!==axis)continue
+      const [s,t]=axis==='V'?[i.width,i.height]:[i.height,i.width]
+      for(let p=i.minPath;p<=Math.max(80,i.minPath);p++){
+        const l=t-2*p
+        if(l<60)break
+        for(let b=40;b<=Math.min(120,2*i.reach,l);b+=5){
+          const maxN=Math.floor((s-p)/(b+p))
+          for(let n=maxN;n>=1;n--){
+            const extra=s-n*b-(n+1)*p, left=p+Math.floor(extra/2)
+            const area=n*b*l,c=i.crop
+            const rows=c?fit(b,c.side,c.row):null, per=c?fit(l,c.end,c.spacing):null
+            const q=c?n*rows*per:area
+            if(!q)continue
+            yield {axis,p,b,n,l,left,right:p+Math.ceil(extra/2),area,rows,per,q}
+          }
+        }
+      }
+    }
+  }
+  // q and p are maximized. Stable secondary ordering for equal metric pairs.
+  function tie(a,b){return b.area-a.area||a.b-b.b||a.n-b.n||Number(b.axis==='V')-Number(a.axis==='V')}
+  function plan(i,accept=()=>true){
+    const best=new Map()
+    for(const v of enumerate(i)){
+      if(!accept(v,i))continue
+      const old=best.get(v.p)
+      if(!old||v.q>old.q||(v.q===old.q&&tie(v,old)<0))best.set(v.p,v)
+    }
+    const frontier=[]
+    for(const v of [...best.values()].sort((a,b)=>b.p-a.p)){
+      if(!frontier.length||v.q>frontier.at(-1).q)frontier.push(v)
+    }
+    frontier.reverse()
+    if(!frontier.length)return {frontier,cards:[]}
+    const first=frontier[0], last=frontier.at(-1)
+    const card=(role,v)=>({role,...v,beds:boxes(i,v)})
+    if(first===last)return {frontier,cards:[card('only',first)]}
+    if(last.p-first.p<5)return {frontier,cards:[card('near',first)]}
+    const cards=[card('capacity',first)]
+    const inner=frontier.filter(v=>v.p-first.p>=5&&last.p-v.p>=5)
+    if(inner.length){
+      const dq=first.q-last.q,dp=last.p-first.p
+      const loss=v=>BigInt((first.q-v.q)*dp)**2n+BigInt((last.p-v.p)*dq)**2n
+      let mid=inner[0]
+      for(const v of inner.slice(1))if(loss(v)<=loss(mid))mid=v
+      cards.push(card('balance',mid))
+    }
+    cards.push(card('access',last))
+    return {frontier,cards}
+  }
+  
+  function compare(farm,criteria,baseline){
+    const input={...plotSize(farm),...criteria};
+    const accept=v=>!!proposalDraft(farm,{...v,beds:boxes(input,v)});
+    const base={...baseline,q:baseline.area};
+    const c=input.crop;
+    if(c){
+      base.rows=fit(base.b,c.side,c.row);
+      base.per=fit(base.l,c.end,c.spacing);
+      base.q=base.n*base.rows*base.per;
+    }
+    const {cards}=plan(input,accept);
+    const choices=cards.filter(v=>!sameBeds(v,base));
+    const empty=cards.length?'same':c&&plan({...input,crop:null},accept).cards.length?'noCrop':'none';
+    return {base,choices,empty};
+  }
+  return {compare,plan,fit,enumerate};
+})();
+
+function BedToolStyle(){
+  return <style>{`.bed-tool,.bt-custom,.ridge-batch{
+  --stock:var(--notebook-stock,#f5f3e9);
+  --leaf:${C.ink};--hairline:#bcc4b6;--muted:${C.inkFaint};
+  --warm:${C.paper};--fine:${C.inkLine};--control:${C.inkBorder};
+  --raised:1px 2px 0 #92a194;--ledger-grid:linear-gradient(#59735d0c 1px,transparent 1px),linear-gradient(90deg,#59735d0c 1px,transparent 1px)
+}
+dialog.bed-tool{
+  --pad:clamp(14px,2.25vw,28px);
+  position:fixed;inset:0;margin:auto;width:min(1060px,calc((100vw - 20px) / var(--ui-scale,1)));
+  max-width:none;max-height:calc((100dvh - 32px) / var(--ui-scale,1));box-sizing:border-box;
+  padding:0 var(--pad) var(--pad);overflow:auto;overscroll-behavior:contain;
+  font-family:${UI_FONT};font-size:16px;font-kerning:normal;font-weight:500;font-variant-numeric:lining-nums tabular-nums;
+  line-height:1.55;color:var(--leaf);background:var(--stock);border:1px solid #83968a;
+  border-top:4px solid var(--leaf);box-shadow:0 10px 38px #122f232b,0 2px 0 #29463833;
+  overflow-wrap:anywhere;container-type:inline-size;
+}
+.bed-tool::backdrop{background:#16291f75}
+dialog.bt-small{width:min(550px,calc((100vw - 20px) / var(--ui-scale,1)))}
+dialog.bt-paths{width:min(936px,calc((100vw - 20px) / var(--ui-scale,1)))}
+.bed-tool *,.bt-custom *,.bt-launch *{box-sizing:border-box;min-width:0}
+.bed-tool h2,.bed-tool p{margin:0}
+.bed-tool h2:focus{outline:none}
+.bed-tool small,.bt-launch small,.bt-method,.bt-hint,.bt-crop,.bt-breakdown{
+  color:var(--muted);font-size:14px;line-height:1.65;font-weight:500
+}
+.bed-tool [role=alert],.ridge-batch .bt-alert{color:${C.red};margin:10px 0}
+.bed-tool button,.bt-custom button,.bed-tool input,.bt-custom input,.bed-tool select,.bt-custom select,.ridge-batch .bt-launch,.ridge-batch .bt-undo{
+  font:inherit;max-width:100%;min-height:44px;border:1px solid var(--control);border-radius:2px;padding:8px 13px;
+  color:var(--leaf);background:var(--warm);box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;font-kerning:normal
+}
+.bed-tool button,.bt-custom button,.bed-tool summary,.bt-launch,.bt-undo{cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.bed-tool button,.bt-custom button{font-weight:600;text-wrap:balance}
+.bed-tool :is(button,input,select,summary):focus-visible,.bt-custom :focus-visible{outline:3px solid ${C.orange};outline-offset:2px}
+.bed-tool button.bt-main,.bt-custom .bed-tool button.bt-main{
+  color:#fff;background:var(--leaf);border-color:var(--leaf);box-shadow:2px 3px 0 #75897a!important;letter-spacing:.035em;
+  width:100%;min-height:48px;margin:0;font-weight:700
+}
+.bed-tool .bt-main:active,.ridge-batch .bt-launch:active{transform:translate(1px,2px);box-shadow:none!important}
+.bt-row,.bt-values,.bt-meta,.bt-metric,.bt-reached,.bt-spec,.bt-custom-total,.bt-crop,.bt-applied{
+ display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;justify-content:space-between
+}
+.bt-heading{border-bottom:3px double var(--control);padding:clamp(14px,2vw,22px) 0 15px;flex-wrap:nowrap}
+.bt-heading-copy{flex:1}
+.bt-heading h2{display:flex;gap:12px;align-items:center;font-size:clamp(22px,2vw,27px);line-height:1.35;letter-spacing:.045em}
+.bt-heading svg{flex:none}
+.bt-heading span{min-width:0}
+.bt-meta{justify-content:flex-start;font-size:15px;color:var(--muted);margin:6px 0 0 44px;gap:4px 0}
+.bt-meta b{color:var(--leaf);font-weight:600}
+.bt-meta span{border-left:1px solid var(--fine);margin-left:12px;padding-left:12px;line-height:1.2}
+.bed-tool button.bt-close{display:grid;place-items:center;font:normal 26px/1 Arial,sans-serif;padding:0;min-width:44px;width:44px;border-color:var(--fine);border-radius:2px}
+.bt-criteria{padding:12px 0;gap:10px 16px}
+.bt-values{flex:1 1 300px;gap:4px 20px;justify-content:flex-start;font-size:15px;color:var(--muted)}
+.bt-values b{color:var(--leaf);white-space:nowrap;font-size:16px}
+.bed-tool button.bt-change{font-size:15px;box-shadow:var(--raised)!important;margin-left:auto}
+.bt-toggle{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-bottom:1px solid var(--control);gap:0;margin-bottom:16px}
+.bed-tool .bt-toggle button{background:transparent;border:0;border-radius:0;min-height:46px;letter-spacing:.02em;padding:8px;position:relative;color:var(--muted)}
+.bed-tool .bt-toggle button[aria-pressed=true]{color:var(--leaf);background:#e3e9db}
+.bed-tool .bt-toggle button[aria-pressed=true]::after{content:"";position:absolute;inset:auto 0 -1px;height:4px;background:var(--leaf)}
+.bt-crop{margin:0 0 14px;justify-content:flex-start}
+.bt-crop b{color:var(--leaf)}
+.bt-choices{display:grid;gap:12px;grid-template-columns:repeat(var(--plans),minmax(0,1fr))}
+.bed-tool .bt-option{
+  display:grid;grid-template-rows:subgrid;grid-row:span 4;gap:0;width:100%;max-width:none;
+  text-align:left;line-height:1.45;padding:0 14px;background:var(--warm);border:1px solid var(--control);
+  border-radius:2px;letter-spacing:0;font-weight:500;text-wrap:wrap;align-items:stretch
+}
+.bed-tool .bt-choices:has(.bt-breakdown) .bt-option{grid-row:span 5}
+.bed-tool div.bt-option{background:#e9eae0;border-color:#a5ad9e}
+.bed-tool button.bt-option{box-shadow:var(--raised)!important}
+.bed-tool button.bt-option[aria-pressed=true]{border-color:var(--leaf);box-shadow:inset 0 0 0 1px var(--leaf),1px 2px 0 var(--leaf)!important;background:#f7faef}
+.bt-plan-title{display:flex;align-items:center;justify-content:space-between;gap:6px;line-height:1.4;min-height:52px;font-size:17px;letter-spacing:.015em;padding:10px 0}
+.bt-plan-title i{flex:none;display:grid;place-items:center;width:21px;height:21px;border:1.4px solid var(--control);border-radius:50%;font:700 15px/1 system-ui}
+.bt-option[aria-pressed=true] .bt-plan-title i{background:var(--leaf);color:white;border-color:var(--leaf)}
+.bt-diagram,.bt-map{display:grid;place-items:center;background-color:#efeee5;background-image:var(--ledger-grid);background-size:13px 13px;background-position:center;border:1px solid #d5d6c8}
+.bt-diagram{padding:11px 8px;align-self:center}
+.bt-diagram svg{width:100%;height:clamp(106px,12.4vw,143px);display:block}
+.bt-stats{display:flex;flex-direction:column;justify-content:center;padding:10px 0 8px;gap:4px}
+.bt-metric,.bt-spec{font-size:14px;color:var(--muted);gap:2px 6px}
+.bt-metric b,.bt-metric strong{font-weight:600;color:var(--leaf);font-size:17px}
+.bt-metric strong{font-size:22px;line-height:1.4;letter-spacing:.01em}
+.bt-spec{border-top:1px solid var(--hairline);padding:9px 0 10px;align-content:start}
+.bt-breakdown{padding:0 0 10px}
+.bt-empty{padding:14px 0}
+.bt-hint{margin:13px 0}
+.bt-hint span+span{margin-left:.4em}
+.bt-selection{border-top:1px solid var(--fine);padding-top:12px;background:var(--stock)}
+.bt-selection .bt-delta{display:flex;align-items:baseline;gap:5px 22px;flex-wrap:wrap;margin-bottom:12px;font-size:15px}
+.bt-selection .bt-delta>b,.bt-ind-title b{display:flex;align-items:center;gap:9px;font-weight:600}
+.bt-selection .bt-delta>b:before,.bt-ind-title b:before{content:'';display:inline-block;width:8px;height:8px;transform:rotate(45deg);border:1px solid var(--control);margin:0 3px;flex:none}
+.bt-selection .bt-delta strong{font-size:18px;font-weight:700}
+.bt-actions{display:flex;gap:12px;justify-content:flex-end;align-items:stretch}
+.bed-tool .bt-actions button{min-height:48px;flex:1 1 0;max-width:270px;margin:0}
+.bed-tool .bt-actions button.bt-main{order:2}
+@media(hover:hover){
+ .bed-tool button.bt-option:hover,.ridge-batch .bt-launch:hover,.bed-tool .bt-change:hover,.bed-tool .bt-close:hover,.bed-tool .bt-toggle button:hover{background:#e7eedf;border-color:var(--leaf)}
+ .bed-tool button.bt-main:hover{background:#18382d}
+}
+.bt-walk-body{display:grid;grid-template-columns:minmax(0,1.26fr) minmax(0,1fr);gap:14px 24px;align-items:start}
+.bt-map{padding:14px}
+.bt-map canvas{display:block;width:100%;max-height:36dvh;height:auto;object-fit:contain}
+.bt-legend{grid-row:2;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px;font-size:14px;line-height:1.45}
+.bt-legend span{display:flex;gap:7px;align-items:center}
+.bt-legend i{display:inline-block;width:18px;height:14px;flex:none;border:1px solid #788071}
+.bt-result{grid-column:2;grid-row:1/3}
+.bt-result .bt-delta{border:1px solid var(--fine);background:var(--warm);padding:16px 18px}
+.bt-reached{align-items:baseline}
+.bt-reached strong{font-size:30px;font-weight:600;line-height:1.2}
+.bt-line{height:9px;margin:11px 0 9px;background:#ebd8c9}
+.bt-line i{display:block;background:var(--leaf);height:100%}
+.bt-coverage{font-size:18px;padding-bottom:12px}
+.bt-result .bt-metric,.bt-result details{border-top:1px solid var(--hairline)}
+.bt-result .bt-metric{padding:10px 0;font-size:15px}
+.bt-result summary{padding:11px 0 0;min-height:44px;font-weight:600}
+.bt-result details .bt-metric:last-child{padding-bottom:0}
+.bed-tool p.bt-method{margin:18px 0 14px;border-top:1px solid var(--fine);padding-top:12px}
+.bt-paths>.bt-main{max-width:360px;display:block;margin-left:auto!important}
+.bt-small .bt-heading{margin-bottom:17px}
+.bt-small .bt-heading h2{font-size:21px}
+.bt-small .bt-heading svg{display:none}
+.bt-small form{display:grid;gap:16px}
+.bt-small form>p+button{justify-self:start}
+.bt-small form>.bt-row{font-size:15px;gap:10px}
+.bt-small label,.bt-custom label{display:grid;gap:5px;align-content:start;font-weight:600}
+.bt-small .bt-fields label{display:flex;flex-direction:column}
+.bt-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.bt-fields label small{margin-top:auto}
+.bt-small .bt-fields input[aria-invalid=true]{border-color:${C.red};background:#fff8ee}
+.bt-small .bt-fields [role=alert]{margin:0}
+.bt-small form .bt-actions{padding-top:15px;border-top:1px solid var(--fine)}
+.bed-tool :is(input,select),.ridge-batch .bt-custom :is(input,select){
+  width:100%;min-height:46px;font-size:16px;padding:8px 10px;min-width:0;background:#fffef8;line-height:1.5
+}
+.bt-small>button{width:100%}
+.bt-small>button+button{margin-top:12px!important}
+.ridge-batch .bt-launch{
+ display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;
+ background:var(--warm);box-shadow:var(--raised)!important;font-size:17px;line-height:1.5;
+ font-weight:600;width:100%;text-align:left;padding:13px 14px;margin:4px 0 16px;
+}
+.bt-launch small{display:block;padding-top:3px}
+.bt-launch b{font:26px/1 Georgia,serif}
+.bt-launch i{width:30px;height:29px;border:1.5px solid var(--leaf);position:relative}
+.bt-launch i:before{content:'';position:absolute;inset:4px;background:linear-gradient(to right,var(--leaf) 0 20%,transparent 20% 40%,var(--leaf) 40% 60%,transparent 60% 80%,var(--leaf) 80% 100%)}
+.bt-applied{background:var(--stock);border-block:1px solid var(--fine);font-size:15px;gap:10px;line-height:1.65;padding:12px 10px;margin:0 0 15px}
+.bt-applied [role=status]{flex:1 1 230px}
+.ridge-batch button.bt-undo{font-size:15px;font-weight:600;text-decoration:underline;text-underline-offset:.25em;background:transparent;border:0;padding:0 3px}
+.bt-custom{container-type:inline-size;font-size:16px;line-height:1.58;overflow-wrap:anywhere;font-variant-numeric:lining-nums tabular-nums}
+.bt-ind-title{margin:16px 0 12px}
+.bt-ind-title>span{font-size:15px}
+.bt-custom .bt-diagram{padding:12px}
+.bt-custom .bt-diagram svg{height:clamp(160px,36cqi,230px)}
+.bt-custom .bt-diagram text{font-weight:700}
+.bt-custom label,.bt-custom .bt-fields{margin:12px 0 0}
+.bt-custom .bt-fields{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.bt-custom .bt-fields label{font-size:15px;margin:0;display:flex;flex-direction:column}
+.bt-measure{position:relative;display:block;margin-top:auto}
+.bt-measure span{position:absolute;right:9px;top:50%;transform:translateY(-50%);color:var(--muted);font-size:14px;font-weight:500;pointer-events:none}
+.ridge-batch .bt-measure input{padding-inline:10px 36px}
+.ridge-batch button.bt-omit,.ridge-batch button.bt-uniform{display:block;border:0;font-size:15px;padding:4px 0;background:transparent;text-decoration:underline;text-underline-offset:.25em}
+.ridge-batch button.bt-omit{margin-left:auto;margin-bottom:-8px;color:#834036}
+.bt-custom-total{margin-top:16px;border-block:1px solid var(--fine);padding:12px 0;font-size:15px}
+.bt-custom-total b{font-size:17px}
+@container (max-width: 350px){
+ .bt-custom .bt-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .bt-custom .bt-fields label:first-child{grid-column:1/-1}
+}
+@container (max-width:235px){.bt-custom .bt-fields{grid-template-columns:1fr}}
+@container (min-width:760px){
+ .bt-heading-copy{display:flex;align-items:baseline;gap:8px 24px;flex-wrap:wrap}
+ .bt-meta{margin:0}
+ .bt-heading h2{align-items:baseline}
+ .bt-heading svg{align-self:center}
+ .bt-toggle{display:flex}
+ .bed-tool .bt-toggle button{min-width:165px}
+ .bt-choices[style*="--plans: 1;"] .bt-option{max-width:380px}
+}
+@container (max-width:759px){
+ .bt-choices{grid-template-columns:minmax(0,1fr);gap:10px}
+ .bed-tool .bt-choices .bt-option,.bed-tool .bt-choices:has(.bt-breakdown) .bt-option{
+   display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr);grid-template-rows:auto auto auto;grid-row:auto;
+   grid-template-areas:"title title" "diagram metrics" "diagram spec" "extra extra";column-gap:14px;padding:0 14px 10px
+ }
+ .bt-plan-title{grid-area:title;min-height:39px;padding:6px 0}
+ .bt-diagram{grid-area:diagram;padding:6px 5px}
+ .bt-diagram svg{height:87px}
+ .bt-stats{grid-area:metrics;gap:1px;padding:0 0 5px;justify-content:end}
+ .bt-spec{grid-area:spec;padding:4px 0 0;font-size:14px;line-height:1.4;align-content:start}
+ .bt-breakdown{grid-area:extra;padding:5px 0 0}
+ .bt-metric strong{font-size:19px}
+ .bt-metric b{font-size:16px}
+ .bt-criteria{gap:10px}
+ .bt-values{flex-basis:220px;gap:4px 14px}
+ .bt-selection .bt-delta{gap:2px 14px}
+ .bt-selection .bt-delta strong{font-size:16px}
+ .bt-selection .bt-delta>b{flex-basis:100%;margin-bottom:4px}
+ .bt-walk-body{display:flex;flex-direction:column;gap:14px}
+ .bt-walk-body>*{width:100%}
+ .bt-map{padding:10px}
+ .bt-legend{gap:8px 14px}
+ .bt-result .bt-delta{padding:12px 14px}
+ .bt-result .bt-coverage{font-size:16px}
+ .bt-result .bt-reached strong{font-size:24px}
+ .bt-legend i{width:16px;height:13px}
+ .bt-paths>.bt-main{max-width:none}
+}
+@container (max-width:480px){
+ .bt-meta{margin:6px 0 0;line-height:1.5;gap:6px 0}
+ .bt-meta span{margin-left:8px;padding-left:8px}
+ .bt-heading{padding:14px 0 12px;align-items:flex-start;gap:8px}
+ .bt-heading h2{font-size:21px;gap:8px}
+ .bt-heading svg{width:25px;height:26px}
+ .bt-toggle{margin-bottom:12px}
+ .bt-values{flex:1 1 100%;font-size:15px;gap:3px 14px}
+ .bed-tool .bt-change{font-size:15px;padding:6px 10px;width:100%}
+ .bt-actions{gap:9px}
+ .bed-tool .bt-actions button{padding:9px 5px;letter-spacing:0;font-size:15px;max-width:none}
+ .bt-fields{gap:12px}
+ .bt-small .bt-fields label{font-size:15px}
+ .bt-selection{padding-top:10px}
+ .bt-selection .bt-delta{margin-bottom:9px}
+ .bt-criteria{padding:12px 0}
+ .bt-hint{margin:12px 0}
+ .bt-legend{display:grid;grid-template-columns:1fr 1fr}
+}
+@container (max-width:340px){
+ .bed-tool .bt-choices .bt-option{column-gap:9px;padding-inline:10px}
+ .bt-metric{font-size:14px}
+ .bt-spec{gap:2px 10px}
+ .bt-diagram svg{height:88px}
+}
+@container (max-width:298px){
+ .bt-actions,.bt-toggle,.bt-fields{display:flex;flex-direction:column}
+ .bed-tool .bt-actions button{width:100%}
+ .bt-legend{grid-template-columns:1fr}
+ .bt-heading svg{display:none}
+}
+@container (max-width:254px){
+ .bed-tool .bt-choices .bt-option,.bed-tool .bt-choices:has(.bt-breakdown) .bt-option{display:flex;flex-direction:column}
+ .bt-diagram{width:100%;margin-bottom:6px}
+ .bt-heading{flex-direction:column-reverse;align-items:stretch}
+ .bt-close{align-self:end}
+ .bt-meta{display:grid}
+ .bt-meta span{border:0;padding:0;margin:0}
+}
+@media(min-height:650px){
+ .bed-tool.bt-compare:not(.bt-zoom){scroll-padding-bottom:175px}
+ .bt-compare:not(.bt-zoom) .bt-selection:has(.bt-main){position:sticky;bottom:calc(-1 * var(--pad));padding-bottom:var(--pad);margin-bottom:calc(-1 * var(--pad));box-shadow:0 -6px 12px #31442d0b}
+}
+@media(max-width:380px){.bt-launch i{display:none}.ridge-batch .bt-launch{grid-template-columns:minmax(0,1fr) auto}}
+@media print{.bed-tool,.bt-launch,.bt-undo{display:none!important}}
+
+.bt-canvas{position:relative;width:100%}
+.bt-canvas svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.bt-order{display:inline-grid;place-items:center;width:1.55em;height:1.55em;border:1px solid currentColor;border-radius:50%;font-style:normal;font-size:14px;font-weight:700;margin-right:8px;background:#fffdf4}
+`}</style>;
+}
+function unusedBoxes(farm){
+  const cell=farm.cellCm||100,blocked=[];
+  farm.grid.forEach((row,r)=>{
+    for(let i=0;i<row.length;){
+      if(row[i]){i++;continue;}
+      const start=i;
+      while(i<row.length&&!row[i])i++;
+      blocked.push({x:start*cell,y:r*cell,w:(i-start)*cell,h:cell});
+    }
+  });
+  return blocked;
+}
+function actualClearance(size,beds,blocked){
+  let distance=Infinity;
+  beds.forEach((r,i)=>{
+    distance=Math.min(distance,r.x,r.y,size.width-r.x-r.w,size.height-r.y-r.h);
+    for(const o of [...blocked,...beds.slice(0,i)])
+      distance=Math.min(distance,Math.max(r.x-o.x-o.w,o.x-r.x-r.w,r.y-o.y-o.h,o.y-r.y-r.h));
+  });
+  return Math.max(0,Math.round(distance*1e7)/1e7);
+}
+function shapeRows(v){
+  return v.beds.map(box=>({x:String(box.x),y:String(box.y),length:String(v.axis==='V'?box.h:box.w)}));
+}
+function readShape(farm,axis,width,rows){
+  if(!Array.isArray(rows)||!rows.length||rows.length>BULK_LIMIT||!BULK_WIDTHS.includes(width))return null;
+  const cell=farm.cellCm||100,plan=[],beds=[];
+  const parse=s=>{
+    const n=String(s).trim().replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248));
+    return /^\d{1,4}$/.test(n)?Number(n):NaN;
+  };
+  for(const row of rows){
+    const x=parse(row.x),y=parse(row.y),l=parse(row.length);
+    if(![x,y,l].every(Number.isInteger)||l<1)return null;
+    const w=axis==='V'?width:l,h=axis==='V'?l:width;
+    const ridge={orientation:axis,gx:(x+w/2)/cell,gy:(y+h/2)/cell,gl:l/cell,ridgeW:width/cell};
+    if(ridgePlacementError(farm,ridge,plan))return null;
+    plan.push(ridge);beds.push({x,y,w,h});
+  }
+  return {axis,n:rows.length,b:width,beds,plan,area:beds.reduce((s,r)=>s+r.w*r.h,0),
+    p:actualClearance(plotSize(farm),beds,unusedBoxes(farm))};
+}
+function ShapeEditor({farm,rows,onChange,axis,width}){
+  const [index,setIndex]=useState(0);
+  const i=Math.min(index,rows.length-1),t=BED_TEXT;
+
+  const size=plotSize(farm);
+  return <div className="bt-individual">
+    <div className="bt-row bt-ind-title"><b>{t.individual}</b><span>{bedCountLabel(axis,rows.length)}</span></div>
+    <div className="bt-diagram"><svg aria-label={t.title} viewBox={'0 0 '+size.width+' '+size.height}>
+      <PlotPaper farm={farm}/>
+      {rows.map((r,j)=>{
+        const x=Number(r.x),y=Number(r.y),w=axis==='V'?width:Number(r.length),h=axis==='V'?Number(r.length):width;
+        if(![x,y,w,h].every(Number.isFinite)||w<=0||h<=0)return null;
+        return <g key={j} onClick={()=>setIndex(j)} style={{cursor:'pointer'}}>
+          <rect x={x} y={y} width={w} height={h} fill={j===i?'#bc9066':'#cda77d'} stroke={j===i?C.ink:'#806047'} strokeWidth={j===i?3:1} vectorEffect="non-scaling-stroke"/>
+          <BedNumber box={{x,y,w,h}} size={size} index={j} selected={j===i}/>
+        </g>
+      })}
+    </svg></div>
+    <label>{t.editOne}<select value={i} onChange={e=>setIndex(+e.target.value)}>
+      {rows.map((r,j)=><option key={j} value={j}>{j+1}　{width} × {r.length} cm</option>)}
+    </select></label>
+    <div className="bt-fields bt-coordinates">{['length','x','y'].map((k,j)=><label key={k}>
+      <span>{[t.length,t.fromLeft,t.fromTop][j]}</span>
+      <span className="bt-measure"><input inputMode="numeric" value={rows[i][k]} onChange={e=>onChange(rows.map((r,n)=>n===i?{...r,[k]:e.target.value}:r))}/><span>cm</span></span>
+    </label>)}</div>
+    {rows.length>1&&<button className="bt-omit" type="button" onClick={()=>onChange(rows.filter((_,j)=>j!==i))}>{t.omit.replace('{n}',i+1)}</button>}
+
+  </div>;
+}
+function useShapePlans(farm,criteria,baseline){
+  const [result,setResult]=useState(null);
+  const irregular=!fullPlot(farm);
+  const size=plotSize(farm);
+  const blocked=useMemo(()=>unusedBoxes(farm),[farm]);
+  useEffect(()=>{
+    if(!irregular)return;
+    let worker,cancelled=false;
+    function finish(data){
+      if(!cancelled)setResult({criteria,farm,...data});
+      worker?.terminate();
+    }
+    try{
+      worker=new Worker('./bed-access.js');
+      worker.onmessage=e=>finish(e.data);
+      worker.onerror=()=>finish({failed:true});
+      worker.postMessage({type:'irregular',criteria,blocked,...plotSize(farm)});
+    }catch(e){finish({failed:true});}
+    return ()=>{cancelled=true;worker?.terminate();};
+  },[irregular,criteria,farm,blocked]);
+  return useMemo(()=>{
+    if(!irregular)return BedPlanner.compare(farm,criteria,baseline);
+    let base=null;
+    const crop=criteria.crop;
+    if(baseline){
+      base={...baseline,shaped:true,q:baseline.area,p:actualClearance(size,baseline.beds,blocked)};
+      if(crop){
+        base.rows=BedPlanner.fit(base.b,crop.side,crop.row);
+        base.q=base.beds.reduce((sum,r)=>sum+base.rows*BedPlanner.fit(base.axis==='V'?r.h:r.w,crop.end,crop.spacing),0);
+      }
+    }
+    if(result?.criteria!==criteria||result.farm!==farm)return {base,choices:[],empty:'loading'};
+    if(result.failed)return {base,choices:[],empty:'failed'};
+    const choices=result.cards.filter(v=>!base||!sameBeds(v,base)).map(v=>({...v,shaped:true,p:actualClearance(size,v.beds,blocked)}));
+    return {base,choices,empty:result.cards.length?'same':'none'};
+  },[farm,baseline,criteria,result,blocked,irregular]);
+}
+
+// Cut out excluded cells, leaving the same paper grid as the margins.
+function PlotPaper({farm,outlineOnly=false}){
+  const {fill,edge}=useMemo(()=>{
+    const {width,height}=plotSize(farm);
+    let fill='M0 0h'+width+'v'+height+'H0Z';
+    if(fullPlot(farm))return {fill,edge:fill};
+    for(const b of unusedBoxes(farm))fill+='M'+b.x+' '+b.y+'h'+b.w+'v'+b.h+'H'+b.x+'Z';
+    // Only trace the perimeter. Adjacent cutouts have no seams.
+    const g=farm.grid,c=farm.cellCm||100;
+    let edge='';
+    g.forEach((row,y)=>row.forEach((active,x)=>{
+      if(!active)return;
+      const at=(a,b)=>'M'+(a*c)+' '+(b*c);
+      if(!g[y-1]?.[x])edge+=at(x,y)+'h'+c;
+      if(!g[y+1]?.[x])edge+=at(x,y+1)+'h'+c;
+      if(!row[x-1])edge+=at(x,y)+'v'+c;
+      if(!row[x+1])edge+=at(x+1,y)+'v'+c;
+    }));
+    return {fill,edge};
+  },[farm]);
+  return <>
+    {!outlineOnly&&<path d={fill} fill="#e9dcc7" fillRule="evenodd"/>}
+    <path d={edge} fill="none" stroke={outlineOnly?'#7c846f':'#998567'} strokeWidth="1.25" strokeLinecap="square" vectorEffect="non-scaling-stroke"/>
+  </>;
+}
+function BedNumber({box,size,index,selected,compact}){
+  const {x,y,w,h}=box;
+  const face=selected?'#244739':'#fffdf4';
+  const radius=Math.min(w*.39,h*.39,Math.max(size.width,size.height)*(compact ? .035 : .057));
+  return <g transform={'translate('+(x+w/2)+' '+(y+h/2)+')'} aria-hidden="true">
+    <circle r={radius} fill={face} stroke="#244739" strokeWidth="1" vectorEffect="non-scaling-stroke"/>
+    <text y={radius*.38} textAnchor="middle" fontSize={radius*(index<9?1.23:index<99?1:.74)} fontWeight="bold" fill={selected?'#fffdf4':'#244739'}>{index+1}</text>
+  </g>;
+}
+function LedgerTitle({title,onBack,farm,year,size}){
+  return <header className="bt-row bt-heading">
+    <div className="bt-heading-copy">
+      <h2 tabIndex={-1}>
+        <svg aria-hidden="true" width="32" height="30" viewBox="0 0 32 30" fill="currentColor">
+          <path d="M15 21c.3-5.9-2.3-8-5.8-9.8C5.1 9.4 4 6.6 3.8 3.9 11 3.8 15 7.1 15.6 12L17 9.9C18.6 4.3 22 2.6 28.8 2c-.6 6.2-3.8 9.3-10 9.8-1.9 2.3-2.1 5-2 9.2Z"/>
+          <path d="M1 21.5h30M4 25.5h24" stroke="currentColor" strokeWidth="1.6"/>
+        </svg>
+        <span>{title}</span>
+      </h2>
+      {farm&&<div className="bt-meta"><b>{farm.name}</b><span>{year}{document.documentElement.lang==='ja'?'年':''}</span><span>{size.width} × {size.height} cm</span></div>}
+    </div>
+    <button type="button" className="bt-close" aria-label="閉じる" onClick={onBack}>×</button>
+  </header>;
+}
+function BedPanel({title,onBack,children,farm,year,size,kind='small'}){
+  const ref=useRef(null),back=useRef(onBack);
+  back.current=onBack;
+  React.useLayoutEffect(()=>{
+    const dialog=ref.current,previous=document.activeElement;
+    dialog.showModal();
+    if(parseFloat(getComputedStyle(dialog).getPropertyValue('--ui-scale'))>1)dialog.classList.add('bt-zoom');
+    dialog.querySelector('h2').focus({preventScroll:true});
+    const marker='bed-'+Date.now()+'-'+Math.random();
+    history.pushState({bedTool:marker},'');
+    function pop(){if(history.state?.bedTool!==marker)back.current();}
+    window.addEventListener('popstate',pop);
+    return ()=>{
+      window.removeEventListener('popstate',pop);
+      if(history.state?.bedTool===marker)history.back();
+      dialog.close();
+      if(previous?.isConnected)previous.focus({preventScroll:true});
+    };
+  },[]);
+  return <dialog className={"bed-tool bt-"+kind} ref={ref} aria-label={title} onCancel={e=>{e.stopPropagation();e.preventDefault();onBack();}} onClick={e=>e.stopPropagation()}>
+    <LedgerTitle title={title} onBack={onBack} farm={farm} year={year} size={size}/>
+    {children}
+  </dialog>;
+}
+const bedRanges={minPath:[30,100],reach:[20,70],spacing:[1,1500],row:[1,1500],side:[1,750],end:[1,750]};
+function BedConditions({irregular,mode,settings,size,onSave,onBack}){
+  const t=BED_TEXT;
+  const [values,setValues]=useState(settings);
+  const [invalid,setInvalid]=useState({});
+  const gate=mode==='gate',crop=mode==='crop';
+  const horizontal='NS'.includes(values.edge);
+  const limit=horizontal?size.width:size.height;
+  const ranges=gate?{offset:[0,limit-1],span:[1,limit],...bedRanges}:bedRanges;
+  const keys=crop?['spacing','row','side','end']:gate?['offset','span','minPath','reach']:['minPath','reach'];
+  function change(update){setValues({...values,...update});setInvalid({});}
+  function submit(e){
+    e.preventDefault();
+    const result={},bad={};
+    for(const k of keys){
+      const s=String(values[k]??'').trim().replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248));
+      const [min,max]=ranges[k];
+      if(!/^\d+$/.test(s)||+s<min||+s>max)bad[k]=t.range+' '+min+' cm';
+      result[k]=Number(s);
+    }
+    if(gate&&!Object.keys(bad).length&&result.offset+result.span>limit)bad.span=t.outside;
+    if(Object.keys(bad).length){
+      setInvalid(bad);e.currentTarget.elements.namedItem(Object.keys(bad)[0]).focus();return;
+    }
+    if(gate)result.edge=values.edge;
+    else if(!crop){result.axis=values.axis;if(irregular)result.edge=values.edge;}
+    onSave(result);
+  }
+  const field=gate?'edge':'axis';
+  return <BedPanel title={crop?t.cropMode:gate?t.changeGate:t.conditions} onBack={onBack}>
+    <form onSubmit={submit}>
+      {crop?<><p>{t.seed}</p><button type="button" onClick={()=>change({spacing:50,row:60,side:20,end:20})}>{t.example}</button></>:
+      <label>{t[field]}<select value={values[field]} onChange={e=>change({[field]:e.target.value})}>
+        {(gate?['S','N','W','E']:['auto','V','H']).map(k=><option key={k} value={k}>{t[k]}</option>)}
+      </select></label>}
+      {irregular&&!crop&&<label>{t.edge}<select value={values.edge} onChange={e=>change({edge:e.target.value})}>{["S","N","W","E"].map(k=><option key={k} value={k}>{t[k]}</option>)}</select></label>}
+      {gate&&<div className="bt-row"><span>{t[values.edge]} · {limit} cm</span><button type="button" onClick={()=>change({offset:0,span:limit})}>{t.whole}</button></div>}
+      <div className="bt-fields">{keys.map(k=><label key={k}>
+        <span>{k==='offset'?horizontal?t.fromLeft:t.fromTop:k==='minPath'?t.path:t[k]}</span><small>{ranges[k].join('–')} cm</small>
+        <input name={k} inputMode="numeric" value={values[k]??''} onChange={e=>change({[k]:e.target.value})} aria-invalid={!!invalid[k]}/>
+        {invalid[k]&&<small role="alert">{invalid[k]}</small>}
+      </label>)}</div>
+      <div className="bt-actions"><button className="bt-main" type="submit">{t.recalc}</button>
+      <button type="button" onClick={onBack}>{t.back}</button></div>
+    </form>
+  </BedPanel>;
+}
+function bedCountLabel(axis,n){
+  const t=BED_TEXT;
+  return document.documentElement.lang==='ja'?t[axis]+' '+n+'本':t[axis]+' · '+t.n+' '+n;
+}
+function BedOption({farm,value:v,size,crop,active,onSelect}){
+  const t=BED_TEXT,role=v.role==='near'?'capacity':v.role;
+  const lengths=v.beds.map(r=>v.axis==='V'?r.h:r.w);
+  const shortest=Math.min(...lengths),longest=Math.max(...lengths);
+  const Tag=onSelect?'button':'div';
+  return <Tag className="bt-option" type={onSelect?'button':undefined} onClick={onSelect} aria-pressed={active}>
+    <strong className="bt-plan-title">{t[role||'before']}{onSelect&&<i aria-hidden="true">{active?'✓':''}</i>}</strong>
+    <span className="bt-diagram"><svg aria-hidden="true" viewBox={'0 0 '+size.width+' '+size.height}>
+      <PlotPaper farm={farm}/>
+      {v.beds.map((b,j)=><g key={j}>
+        <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="#cda77d" stroke="#806047" vectorEffect="non-scaling-stroke"/>
+        {crop&&!v.shaped&&v.q>0&&v.q<=200&&Array.from({length:v.rows*v.per},(_,i)=>{
+          const side=(v.b-(v.rows-1)*crop.row)/2+Math.floor(i/v.per)*crop.row;
+          const along=(v.l-(v.per-1)*crop.spacing)/2+i%v.per*crop.spacing;
+          return <circle key={i} cx={b.x+(v.axis==='V'?side:along)} cy={b.y+(v.axis==='V'?along:side)} fill={C.ink} r={Math.min(6,crop.side,crop.end,crop.row/3,crop.spacing/3)}/>;
+        })}
+      </g>)}
+    </svg></span>
+    <span className="bt-stats">
+      <span className="bt-metric">
+        <span>{crop?t.plants:t.area}</span><strong>{crop?bedNumber(v.q):bedArea(v.area)}</strong>
+      </span>
+      <span className="bt-metric"><span>{v.external?t.inside:t.path}</span><b>{bedNumber(v.p,Number.isInteger(v.p)?0:1)} cm</b></span>
+      {crop&&<span className="bt-metric"><span>{t.area}</span><b>{bedArea(v.area)}</b></span>}
+    </span>
+    <span className="bt-spec"><span>{bedCountLabel(v.axis,v.n)}</span>
+      <span>{v.b} × {shortest}{longest!==shortest?'–'+longest:''} cm</span>
+    </span>
+    {crop&&<span className="bt-breakdown">{v.shaped?<>{t.perBed}　{v.beds.map(b=>v.rows*BedPlanner.fit(v.axis==='V'?b.h:b.w,crop.end,crop.spacing)).join(' + ')}</>:<>{v.n} × {v.rows} × {v.per}</>}</span>}
+  </Tag>;
+
+}
+function CompareBeds({farm,year,baseline,onBack,onApply,isCurrent}){
+  const t=BED_TEXT,size=plotSize(farm);
+  const [criteria,setCriteria]=useState({axis:'auto',minPath:40,reach:50,crop:null,edge:'S'});
+  const [cropDraft,setCropDraft]=useState({});
+  const [mode,setMode]=useState(null);
+  const [selected,select]=useState(null);
+  const [error,setError]=useState('');
+  const {axis,minPath,reach,crop}=criteria;
+  const irregular=!fullPlot(farm);
+  const {choices,base,empty}=useShapePlans(farm,criteria,baseline);
+  const differs=base&&(base.p<minPath||base.b>reach*2||(axis!=='auto'&&axis!==base.axis));
+  const active=choices.find(v=>v.role===selected);
+  const example=crop&&crop.spacing===50&&crop.row===60&&crop.side===20&&crop.end===20;
+  function update(next){select(null);setCriteria({...criteria,...next});setMode(null);}
+  function diff(n,fmt){return !n?t.unchanged:(n>0?'＋':'−')+fmt(Math.abs(n));}
+  function apply(){
+    if(!active||!isCurrent()){setError(t.stale);return;}
+    const next=irregular?{axis:active.axis,n:active.n,width:active.b/(farm.cellCm||100),length:String((active.axis==='V'?active.beds[0].h:active.beds[0].w)/100),gap:40,rim:40,
+      a:Math.ceil((active.axis==='V'?farm.cols:farm.rows)/2),start:1,end:active.axis==='V'?farm.rows:farm.cols,individual:shapeRows(active)}:proposalDraft(farm,active);
+    if(irregular){
+      const check=readShape(farm,next.axis,active.b,next.individual);
+      if(!check||!sameBeds(check,active)){setError(t.failed);return;}
+    }
+    if(!next){setError(t.failed);return;}
+    onApply(next);
+  }
+  return <BedPanel kind="compare" title={t.title} farm={farm} year={year} size={size} onBack={onBack}>
+    <div className="bt-row bt-criteria">
+      <div className="bt-values">
+        <span>{t.path} <b>{minPath} cm</b></span><span>{t.reach} <b>{reach} cm</b></span>
+        <span>{t[axis]}</span>{irregular&&<span>{t.entryHint} <b>{t[criteria.edge]}</b></span>}
+      </div>
+      <button className="bt-change" type="button" onClick={()=>setMode('conditions')}>{t.conditions}</button>
+    </div>
+    <div className="bt-toggle"><button type="button" aria-pressed={!crop} onClick={()=>update({crop:null})}>{t.areaMode}</button>
+      <button type="button" aria-pressed={!!crop} onClick={()=>setMode('crop')}>{t.cropMode}</button></div>
+    {crop&&<div className="bt-crop">{example&&<b>{t.used}</b>}{['spacing','row','side','end'].map(k=><span key={k}>{t[k]} {crop[k]} cm</span>)}{!irregular&&<span>{t.formula}</span>}</div>}
+    {!base&&<p>{t.skipBase}</p>}
+    <div className="bt-choices" role="group" aria-label={t.title} style={{'--plans':Math.max(1,choices.length+Number(!!base))}}>
+      {base&&<BedOption farm={farm} value={base} size={size} crop={crop}/>}
+      {choices.map(v=><BedOption farm={farm} key={v.role} value={v} size={size} crop={crop} active={selected===v.role} onSelect={()=>select(v.role)}/>)}
+    </div>
+    {!choices.length&&<p className="bt-empty" role="status">{t[empty]}</p>}
+    <div className="bt-hint">
+      {differs&&<span>{t.different} </span>}
+      {choices[0]?.role==='near'&&<span>{t.near} </span>}
+      <span>{irregular?t.shapeHint:t.scope}</span>
+    </div>
+    <div className="bt-selection">
+      <div role="status">
+        {active&&base&&<div className="bt-delta">
+          <b>{t.delta}</b>
+          <span>{crop?t.plants:t.area} <strong>{diff(active.q-base.q,crop?n=>bedNumber(n):bedArea)}</strong></span>
+          <span>{base.external?t.inside:t.path} <strong>{diff(active.p-base.p,n=>bedNumber(n,Number.isInteger(n)?0:1)+' cm')}</strong></span>
+          {active.axis!==base.axis&&<span>{t[base.axis]} → {t[active.axis]}</span>}
+        </div>}
+      </div>
+      {error&&<p role="alert">{error}</p>}
+      <div className="bt-actions">
+        {active&&<button type="button" className="bt-main" onClick={apply}>{t.apply}</button>}
+        <button type="button" onClick={onBack}>{t.back}</button>
+      </div>
+    </div>
+
+    {mode&&<BedConditions irregular={irregular} mode={mode} size={size} settings={mode==='crop'?cropDraft:criteria} onBack={()=>setMode(null)}
+      onSave={values=>{if(mode==='crop'){setCropDraft(values);update({crop:values});}else update(values);}}/>}
+  </BedPanel>;
+}
+
+const pathPalette={gate:'#164433',pass:'#bed9ae',work:'#cda77d',hard:'#ffdfbc',free:'#d2d2c6'};
+function PathMap({farm,plot,settings,result,labelled}){
+  const ref=useRef(null);
+  const {width,height,beds,blocked}=plot;
+  const {edge,offset,span}=settings;
+  React.useLayoutEffect(()=>{
+    const ctx=ref.current.getContext('2d');
+    ctx.fillStyle=pathPalette.free;
+    ctx.fillRect(0,0,width,height);
+    if(result?.entered){
+      const pixels=ctx.createImageData(width,height);
+      const colors=['free','pass','work','hard'].map(key=>pathPalette[key].slice(1).match(/../g).map(hex=>parseInt(hex,16)));
+      const stripe=[148,72,37],data=pixels.data;
+      for(let k=0;k<result.work.length;k++){
+        const value=result.work[k];
+        const color=value===3&&(k%width+Math.floor(k/width))%10<3?stripe:colors[value];
+        data[4*k]=color[0];data[4*k+1]=color[1];data[4*k+2]=color[2];data[4*k+3]=255;
+      }
+      ctx.putImageData(pixels,0,0);
+    }
+
+    ctx.strokeStyle='#805b3c';
+    ctx.lineWidth=Math.max(1,width/500);
+    ctx.fillStyle=pathPalette.work;
+    for(const r of beds){
+      if(!result?.entered)ctx.fillRect(r.x,r.y,r.w,r.h);
+      ctx.strokeRect(r.x,r.y,r.w,r.h);
+    }
+    const line=Math.max(4,width/65);
+    ctx.fillStyle=pathPalette.gate;
+    if('NS'.includes(edge))ctx.fillRect(offset,edge==='N'?0:height-line,span,line);
+    else ctx.fillRect(edge==='W'?0:width-line,offset,line,span);
+    for(const r of blocked)ctx.clearRect(r.x,r.y,r.w,r.h);
+  },[plot,settings,result]);
+  return <div className="bt-canvas">
+    <canvas aria-label={BED_TEXT.walk} ref={ref} width={width} height={height}/>
+    <svg aria-hidden="true" viewBox={'0 0 '+width+' '+height}>
+      <PlotPaper farm={farm} outlineOnly/>
+      {labelled&&result?.entered&&beds.map((box,i)=><BedNumber key={i} box={box} size={plot} index={i} compact/>)}
+    </svg>
+  </div>;
+}
+function PathCheck({farm,beds,year,onBack}){
+  const [expanded,setExpanded]=useState(false);
+  const t=BED_TEXT;
+  const [plot]=useState(()=>{
+    const blocked=[],cell=farm.cellCm||100;
+    farm.grid.forEach((row,y)=>row.forEach((active,x)=>{
+      if(!active)blocked.push({x:x*cell,y:y*cell,w:cell,h:cell});
+    }));
+    return {...plotSize(farm),blocked,beds:Object.values(beds).map(b=>bedBox(b,cell))};
+  });
+  const [settings,setSettings]=useState({edge:'S',offset:0,span:plot.width,minPath:40,reach:50,assumed:true});
+  const [editing,setEditing]=useState(false);
+  const [result,setResult]=useState(null);
+  const {edge,offset,span,minPath,reach}=settings;
+  useEffect(()=>{
+    let worker,cancelled=false;
+    if(plot.beds.some(b=>!Object.values(b).every(Number.isInteger))){
+      setResult({failed:true,fractional:true});
+      return;
+    }
+    function finish(data){
+      if(!cancelled)setResult(data);
+      worker?.terminate();
+    }
+    try{
+      worker=new Worker('./bed-access.js');
+      worker.onmessage=e=>finish(e.data);
+      worker.onerror=()=>finish({failed:true});
+      worker.postMessage({...plot,entry:{edge,start:offset,end:offset+span},minPath,reach,detail:true});
+    }catch(e){finish({failed:true});}
+    return ()=>{cancelled=true;worker?.terminate();};
+  },[settings,plot]);
+  const total=result?.results?.reduce((a,b)=>a+b.area,0);
+  const reached=result?.results?.reduce((a,b)=>a+b.reached,0);
+  const from='NS'.includes(edge)?t.fromLeft:t.fromTop;
+  return <BedPanel kind="paths" title={t.walk} farm={farm} year={year} size={plot} onBack={onBack}>
+    <div className="bt-row bt-criteria">
+      <div className="bt-values">
+        <span>{settings.assumed?t.assumed:t.gate+' · '+t[edge]+' · '+from+' '+offset+'–'+(offset+span)+' cm'}</span>
+        <span>{t.path} <b>{minPath} cm</b></span><span>{t.reach} <b>{reach} cm</b></span>
+      </div>
+      <button type="button" className="bt-change" onClick={()=>setEditing(true)}>{t.changeGate}</button>
+    </div>
+    <div className="bt-walk-body">
+      <div className="bt-map">
+        <PathMap farm={farm} plot={plot} settings={settings} result={result} labelled={expanded}/>
+      </div>
+      <div className="bt-legend">{Object.entries(pathPalette).filter(([k])=>result?.entered||k==='gate').map(([k,color])=>
+        <span key={k}><i aria-hidden="true" style={{background:k==='hard'?'repeating-linear-gradient(135deg,#ffdfbc 0 4px,#944825 4px 6px)':color}}/>{t[k]}</span>)}</div>
+      <div className="bt-result" role="status">
+        {!result?<p>{t.loading}</p>:result.failed?<p role="alert">{result.fractional?t.fractional:t.failed}</p>:!result.entered?<p>{t.closed}</p>:
+          <div className="bt-delta">
+            <div className="bt-reached"><b>{t.work}</b><strong>{bedNumber(100*reached/total,1)}%</strong></div>
+            <div className="bt-line" aria-hidden="true"><i style={{width:(100*reached/total)+'%'}}/></div>
+            <div className="bt-coverage">{bedArea(reached)} / {bedArea(total)}</div>
+            <div className="bt-metric"><span>{t.hard}</span><b>{bedArea(total-reached)}</b></div>
+            <details onToggle={e=>setExpanded(e.currentTarget.open)}><summary>{t.details}</summary>{Object.values(beds).map((b,i)=>
+              <div key={b.id} className="bt-metric"><span><i className="bt-order" aria-hidden="true">{i+1}</i>{b.name}</span><span>{bedArea(result.results[i].reached)} / {bedArea(result.results[i].area)}</span></div>)}</details>
+          </div>}
+      </div>
+    </div>
+    <p className="bt-method">{t.method}</p>
+    <button className="bt-main" type="button" onClick={onBack}>{t.returnEdit}</button>
+
+    {editing&&<BedConditions mode="gate" settings={settings} size={plot} onBack={()=>setEditing(false)}
+      onSave={next=>{setEditing(false);setResult(null);setSettings(next);}}/>}
+  </BedPanel>;
+}
+
+function RidgePicker({ recordRevision,eligible,farm, farmRidges, year, pickerOri, setPickerOri, pickerA, setPickerA, pickerStart, setPickerStart, pickerEnd, setPickerEnd, onConfirm, onCancel, isInvalid, pickerVid, setPickerVid, pickerRidgeW, setPickerRidgeW, onBulkConfirm }) {
   const [batchCount,setBatchCount]=useState(1);
   const [creationMode,setCreationMode]=useState(Object.keys(farmRidges).length?"single":"batch");
   const [edgeCm,setEdgeCm]=useState(40);
@@ -2180,6 +3135,104 @@ function RidgePicker({ farm, farmRidges, year, pickerOri, setPickerOri, pickerA,
 
   /* 実効 ridgeW */
   var effectiveRW = pickerRidgeW || 60/cellCm;
+
+  const opening=useRef(false),panel=useRef(null),launch=useRef(null),notice=useRef(null);
+  const [comparison,setComparison]=useState(null);
+  const [applied,setApplied]=useState([]);
+  const [confirmReset,setConfirmReset]=useState(false);
+  const [batchError,setBatchError]=useState('');
+  useEffect(()=>{
+    if(batchError&&batchError!==BED_TEXT.bounds)
+      panel.current?.querySelector('.bt-alert')?.scrollIntoView({block:'nearest'});
+  },[batchError]);
+  const saving=useRef(false);
+  const [opened]=useState(()=>({farm:JSON.stringify(farm),revision:recordRevision.current}));
+  const [individual,setIndividual]=useState(null);
+  const suspended=useRef(null);
+  function chooseMode(mode){
+    if(mode===creationMode)return;
+    if(individual&&mode==='single'){
+      suspended.current=draft;
+      setIndividual(null);
+    }else if(mode==='batch'&&suspended.current){
+      writeDraft(suspended.current);
+      suspended.current=null;
+    }
+    setCreationMode(mode);
+  }
+  const [uniform,setUniform]=useState(null);
+  const customWidth=Math.round(effectiveRW*cellCm);
+  const adjusted=individual&&readShape(farm,pickerOri,customWidth,individual);
+  const draft={axis:pickerOri,width:effectiveRW,n:batchCount,length:batchLength,gap:batchPath,rim:edgeCm,
+    a:pickerA,start:pickerStart,end:pickerEnd,individual};
+  const canCompare=BED_TOOLS.suggestions&&eligible&&
+    Object.values(plotSize(farm)).every(n=>Number.isInteger(n)&&n>=50&&n<=1500);
+  function current(){
+    try{
+      return opened.farm===JSON.stringify(farm)&&opened.revision===recordRevision.current&&
+        localStorage.getItem('hatakebo_data')===opened.revision;
+    }catch(e){return false;}
+  }
+  function compare(){
+    opening.current=false;
+    if(!current()){setBatchError(BED_TEXT.stale);return;}
+    const base=individual?adjusted:readBulk(farm,draft);
+    if(!base&&!individual&&!fullPlot(farm)&&plannedRidges(farm,pickerOri,effectiveRW,batchCount,effectiveLength,batchPath,edgeCm).length===batchCount){
+      setBatchError('');setComparison({base:null,draft,scroll:panel.current.scrollTop});return;
+    }
+    if(!base){
+      setBatchError(BED_TEXT.bounds);
+      const lengthFits=effectiveLength>0&&effectiveLength<=maxBatchLength;
+      const batch=panel.current.querySelector('.ridge-batch');
+      const field=individual?batch.querySelector('input'):lengthFits?batch.querySelectorAll('select')[1]:batch.querySelector('input');
+      field.focus();return;
+    }
+    setBatchError('');
+    setComparison({base,draft,scroll:panel.current.scrollTop});
+  }
+  function writeDraft(next){
+    setIndividual(next.individual||null);setPickerOri(next.axis);setPickerRidgeW(next.width);setBatchCount(next.n);
+    setBatchLength(next.length);setBatchPath(next.gap);setEdgeCm(next.rim);
+    setPickerA(next.a);setPickerStart(next.start);setPickerEnd(next.end);
+    setBatchError('');
+  }
+  function leaveComparison(next){
+    if(next){
+      setApplied([...applied,{before:comparison.draft,after:{...draft,...next,individual:next.individual||null}}]);
+      writeDraft(next);
+    }
+    setComparison(null);
+    requestAnimationFrame(()=>{
+      if(!panel.current)return;
+      panel.current.scrollTop=comparison.scroll;
+      if(next)notice.current?.focus();
+      else launch.current?.focus({preventScroll:true});
+    });
+  }
+  const last=applied[applied.length-1];
+  function resetUniform(){
+    const first=applied.find(item=>!item.before.individual);
+    if(first)writeDraft(first.before);
+    setApplied([]);
+    if(uniform!==true){
+      setPickerOri(uniform);setPickerA(Math.ceil((uniform==='V'?farm.cols:farm.rows)/2));
+      setPickerStart(1);setPickerEnd(uniform==='V'?farm.rows:farm.cols);
+    }
+    setUniform(null);
+  }
+  function restore(){
+    setConfirmReset(false);
+    writeDraft(last.before);
+    setApplied(applied.slice(0,-1));
+    requestAnimationFrame(()=>launch.current?.focus());
+  }
+  function confirmBatch(){
+    if(!current()){setBatchError(BED_TEXT.stale);return;}
+    if(saving.current)return;
+    saving.current=true;
+    const error=onBulkConfirm(batchCount,pickerOri,effectiveLength,batchPath,edgeCm,individual);
+    if(error){saving.current=false;setBatchError(error);}
+  }
 
   /* ミニプレビューSVG（最小12px保証・大きな畑はスクロール） */
   var fitCS = Math.floor((typeof window!=="undefined"?Math.min(window.innerWidth-64,340):300) / Math.max(farm.rows, farm.cols));
@@ -2221,7 +3274,7 @@ function RidgePicker({ farm, farmRidges, year, pickerOri, setPickerOri, pickerA,
       : (pickerA+"列目　"+cmLabel(pickerStart-1)+"〜"+cmLabel(pickerEnd)+"（長さ"+cmLabel(gl)+"）");
 
   return (
-    <div className="ridge-picker" onClick={function(e){e.stopPropagation();}} style={{
+    <div ref={panel} className="ridge-picker" onClick={function(e){e.stopPropagation();}} style={{
       position:"fixed",bottom:0,left:0,right:0,zIndex:60,
       background:C.paper,borderTop:"2px solid "+C.ink,
       boxShadow:"0 -6px 24px rgba(28,20,8,0.18)",
@@ -2246,6 +3299,7 @@ function RidgePicker({ farm, farmRidges, year, pickerOri, setPickerOri, pickerA,
               return (
                 <button key={o.id}
                   onClick={function(){
+                    if(individual&&creationMode==="batch"){if(o.id!==pickerOri)setUniform(o.id);return;}
                     setPickerOri(o.id);
                     setPickerA(o.id==="H" ? Math.ceil(farm.rows/2) : Math.ceil(farm.cols/2));
                     setPickerStart(1);
@@ -2262,7 +3316,7 @@ function RidgePicker({ farm, farmRidges, year, pickerOri, setPickerOri, pickerA,
           </div>
         </div>
 
-        <div style={{display:"flex",gap:8,marginBottom:16}}>{["single","batch"].filter(m=>m==="single"||Object.keys(farmRidges).length===0).map(m=><button key={m} aria-pressed={creationMode===m} onClick={()=>setCreationMode(m)} style={{minHeight:48,fontSize:16,flex:1,background:creationMode===m?C.ink:C.paper,color:creationMode===m?C.paper:C.ink}}>{m==="single"?"1本ずつ置く":"まとめて置く"}</button>)}</div>
+        <div style={{display:"flex",gap:8,marginBottom:16}}>{["single","batch"].filter(m=>m==="single"||Object.keys(farmRidges).length===0).map(m=><button key={m} aria-pressed={creationMode===m} onClick={()=>chooseMode(m)} style={{minHeight:48,fontSize:16,flex:1,background:creationMode===m?C.ink:C.paper,color:creationMode===m?C.paper:C.ink}}>{m==="single"?"1本ずつ置く":"まとめて置く"}</button>)}</div>
         {/* おまかせ一括 */}
         {creationMode==="batch" && onBulkConfirm && Object.keys(farmRidges).length === 0 && (
           <div className="ridge-batch" style={{marginBottom:20,border:"1px solid "+C.inkLine,background:C.paper2,padding:"16px 12px"}}>
@@ -2272,31 +3326,69 @@ function RidgePicker({ farm, farmRidges, year, pickerOri, setPickerOri, pickerA,
             <div style={{fontSize:14,color:C.inkFaint,lineHeight:1.8,marginBottom:10}}>
               畑は {(farm.cols*cellCm/100).toFixed(2)}m × {(farm.rows*cellCm/100).toFixed(2)}m。本数を減らしても畝幅は変わりません。周囲の余白も選べます。
             </div>
+            {canCompare&&<>
+              <button className="bt-launch" type="button" ref={launch} onPointerDown={()=>{opening.current=true;}} onPointerCancel={()=>{opening.current=false;}} onClick={compare}>
+                <i aria-hidden="true"/><span>{BED_TEXT.open}<small>{BED_TEXT.hint}</small></span><b aria-hidden="true">›</b>
+              </button>
+              {last&&<div className="bt-delta bt-applied">
+                <div tabIndex={-1} ref={notice} role="status">
+                  {last.before.axis!==last.after.axis&&BED_TEXT[last.before.axis]+' → '}
+                  {bedCountLabel(last.after.axis,last.after.n)} · {BED_TEXT.applied}
+                </div>
+                <button type="button" className="bt-undo" onClick={()=>{
+                  if(JSON.stringify(last.after)===JSON.stringify(draft))restore();
+                  else setConfirmReset(true);
+                }}>{BED_TEXT.undo}</button>
+              </div>}
+              {confirmReset&&<BedPanel title={BED_TEXT.undoAsk} onBack={()=>setConfirmReset(false)}>
+                <button type="button" onClick={()=>setConfirmReset(false)}>{BED_TEXT.keep}</button>
+                <button type="button" className="bt-main" onClick={restore}>{BED_TEXT.reset}</button>
+              </BedPanel>}
+              {comparison&&<CompareBeds farm={farm} year={year} baseline={comparison.base} onBack={()=>leaveComparison(null)}
+                isCurrent={()=>current()&&JSON.stringify(draft)===JSON.stringify(comparison.draft)} onApply={leaveComparison}/>}
+            </>}
+            {batchError===BED_TEXT.bounds&&<p role="alert" className="bt-alert">{batchError}</p>}
+            {individual?<div className="bt-custom">
+              <ShapeEditor farm={farm} rows={individual} axis={pickerOri} width={customWidth}
+                onChange={rows=>{setIndividual(rows);setBatchCount(rows.length);setBatchError('');}}/>
+              <label>{BED_TEXT.widthAll}<select value={customWidth} onChange={e=>setPickerRidgeW(+e.target.value/cellCm)}>
+                {BULK_WIDTHS.map(w=><option key={w} value={w}>{w} cm</option>)}
+              </select></label>
+              {adjusted?<div className="bt-custom-total" role="status"><span>{BED_TEXT.area} <b>{bedArea(adjusted.area)}</b></span><span>{BED_TEXT.path} <b>{adjusted.p} cm</b></span></div>:<p role="alert" className="bt-alert">{BED_TEXT.checkShape}</p>}
+              <button type="button" className="bt-uniform" onClick={()=>setUniform(true)}>{BED_TEXT.equal}</button>
+              {uniform&&<BedPanel title={BED_TEXT.switchAsk} onBack={()=>setUniform(null)}>
+                <button type="button" onClick={()=>setUniform(null)}>{BED_TEXT.keep}</button>
+                <button type="button" className="bt-main" onClick={resetUniform}>{BED_TEXT.equal}</button>
+              </BedPanel>}
+            </div>:<>
             <div className="bed-batch-grid" style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,fontSize:14}}>
-              <label>畝幅<select aria-label="自動配置の畝幅" value={Math.round(effectiveRW*cellCm)} onChange={function(e){setPickerRidgeW(Number(e.target.value)/cellCm);}} style={{display:"block",width:"100%",minHeight:44,fontSize:16}}>{[30,60,90,120].map(function(w){return <option key={w} value={w}>{w}cm{w===60?"（初期値）":""}</option>;})}</select></label>
-              <label>本数<select aria-label="自動配置の本数" value={batchCount} onChange={function(e){setBatchCount(Number(e.target.value));}} style={{display:"block",width:"100%",minHeight:44,fontSize:16}}>{Array.from({length:15},function(_,i){return <option key={i+1} value={i+1}>{i+1}本</option>;})}</select></label>
+              <label>畝幅<select aria-label="自動配置の畝幅" value={Math.round(effectiveRW*cellCm)} onChange={function(e){setPickerRidgeW(Number(e.target.value)/cellCm);}} style={{display:"block",width:"100%",minHeight:44,fontSize:16}}>{BULK_WIDTHS.map(function(w){return <option key={w} value={w}>{w}cm{w===60?"（初期値）":""}</option>;})}</select></label>
+              <label>本数<select aria-label="自動配置の本数" value={batchCount} onChange={function(e){setBatchCount(Number(e.target.value));}} style={{display:"block",width:"100%",minHeight:44,fontSize:16}}>{Array.from({length:BULK_LIMIT},function(_,i){return <option key={i+1} value={i+1}>{i+1}本</option>;})}</select></label>
               <div style={{minWidth:0}}><label htmlFor="batch-bed-length">1本の長さ<span> (m)</span></label>
                 <div style={{display:"flex",alignItems:"center",gap:4}}>
                   <button type="button" aria-label={"自動配置の長さ"+" −10cm"} disabled={maxBatchLength<0.01||effectiveLength<=0.01} onClick={()=>setBatchLength(String(steppedBatchLength(effectiveLength,-1,maxBatchLength)))} style={{minWidth:44,minHeight:44,fontSize:20}}>−</button>
-                  <input id="batch-bed-length" aria-label="自動配置の長さ" type="text" inputMode="decimal" value={batchLength===null?String(effectiveLength):batchLength} onChange={e=>setBatchLength(e.target.value)} onBlur={()=>{if(Number.isFinite(effectiveLength))setBatchLength(String(effectiveLength));}} style={{width:"100%",minWidth:0,minHeight:44,boxSizing:"border-box",fontSize:16,textAlign:"center"}}/>
+                  <input id="batch-bed-length" aria-label="自動配置の長さ" type="text" inputMode="decimal" value={batchLength===null?String(effectiveLength):batchLength} onChange={e=>setBatchLength(e.target.value)} onBlur={e=>{if(!opening.current&&!panel.current?.querySelector("dialog")&&(!launch.current||e.relatedTarget!==launch.current)&&Number.isFinite(effectiveLength))setBatchLength(String(effectiveLength));}} style={{width:"100%",minWidth:0,minHeight:44,boxSizing:"border-box",fontSize:16,textAlign:"center"}}/>
                   <button type="button" aria-label={"自動配置の長さ"+" ＋10cm"} disabled={maxBatchLength<0.01||effectiveLength>=maxBatchLength} onClick={()=>setBatchLength(String(steppedBatchLength(effectiveLength,1,maxBatchLength)))} style={{minWidth:44,minHeight:44,fontSize:20}}>＋</button>
                 </div>
               </div>
-              <label>畝の間の通路<select aria-label="自動配置の通路幅" value={batchPath} onChange={function(e){setBatchPath(Number(e.target.value));}} style={{display:"block",width:"100%",minHeight:44,fontSize:16}}>{[30,40,60,80].map(function(n){return <option key={n} value={n}>{n}cm</option>;})}</select></label>
+              <label>畝の間の通路<select aria-label="自動配置の通路幅" value={batchPath} onChange={function(e){setBatchPath(Number(e.target.value));}} style={{display:"block",width:"100%",minHeight:44,fontSize:16}}>{BULK_PATHS.map(function(n){return <option key={n} value={n}>{n}cm</option>;})}</select></label>
             </div>
             <label style={{display:"block",fontSize:16,marginTop:12}}>周囲の通路<select value={edgeCm} onChange={e=>setEdgeCm(Number(e.target.value))} style={{minHeight:44,fontSize:16,width:"100%"}}><option value={40}>畑の内側に40cm残す</option><option value={0}>畑の外側に通路がある（余白なし）</option></select></label>
+            </>}
             {(function(){
-              var plan=plannedRidges(farm,pickerOri,effectiveRW,batchCount,effectiveLength,batchPath,edgeCm);
+              var plan=individual?(adjusted?.plan||[]):plannedRidges(farm,pickerOri,effectiveRW,batchCount,effectiveLength,batchPath,edgeCm);
               var blocked=plan.length!==batchCount||plan.some(function(r){return !!ridgePlacementError(farm,r,farmRidges);});
               var used=batchCount*effectiveRW*cellCm/100+(batchCount-1)*batchPath/100;
               return <div style={{marginTop:14}}>
-                <svg viewBox={"0 0 "+farm.cols+" "+farm.rows} width="100%" style={{display:"block",height:200,background:C.paper}} aria-label="畑と畝の実寸比率プレビュー">
+                {!individual&&<><svg viewBox={"0 0 "+farm.cols+" "+farm.rows} width="100%" style={{display:"block",height:200,background:C.paper}} aria-label="畑と畝の実寸比率プレビュー">
                   <rect width={farm.cols} height={farm.rows} fill="#e9dcc7"/>
                   {farm.grid.map(function(row,r){return row.map(function(active,c){return active?null:<rect key={r+"-"+c} x={c} y={r} width={1} height={1} fill={C.paper}/>;});})}
                   {plan.map(function(r,i){var b=ridgeBBox(r);return <rect key={i} x={b.xa} y={b.ya} width={b.xb-b.xa} height={b.yb-b.ya} fill={blocked?C.redPale:"#cda77d"} stroke={blocked?C.red:"#806047"} strokeWidth={1} vectorEffect="non-scaling-stroke"/>;})}
                 </svg>
                 <p style={{fontSize:14,lineHeight:1.8,margin:"10px 0"}}>{blocked?"この設定では畑に収まりません。本数・幅・長さを小さくしてください。":("幅"+Math.round(effectiveRW*cellCm)+"cm × 長さ"+effectiveLength+"m を"+batchCount+"本。通路を含む横並びの幅は"+used.toFixed(2)+"mです。色のない部分は空き地として残ります。")}</p>
-                <button disabled={blocked} onClick={function(){onBulkConfirm(batchCount,pickerOri,effectiveLength,batchPath,edgeCm);}} style={{width:"100%",minHeight:48,fontSize:16,border:"1px solid "+C.inkBorder,background:blocked?C.paper2:C.ink,color:blocked?C.inkFaint:"white",cursor:blocked?"default":"pointer"}}>この配置で{batchCount}本つくる</button>
+                </>}
+                {batchError&&batchError!==BED_TEXT.bounds&&<p role="alert" className="bt-alert">{batchError}</p>}
+                <button disabled={blocked} onClick={confirmBatch} style={{width:"100%",minHeight:48,fontSize:16,border:"1px solid "+C.inkBorder,background:blocked?C.paper2:C.ink,color:blocked?C.inkFaint:"white",cursor:blocked?"default":"pointer"}}>この配置で{batchCount}本つくる</button>
               </div>;
             })()}
           </div>
@@ -2450,7 +3542,7 @@ function ScrollableMenu({children,onClose,scale}) {
       </section>
     </div>,document.body);
 }
-function FarmMap({ farms, plantings, setPlantings, ridges, setRidges, snapshots, setSnapshots, soil, setSoil, onAddFarm, onDeleteFarm, onRenameFarm, onExport, onImport, onShowFaq, onUpdateFarm, onRestoreImport, onUndo, canUndo, saveError, uiScale, onChangeUiScale, initialFarmId, onActiveFarmChange }) {
+function FarmMap({ recordRevision,commitRidges,farms, plantings, setPlantings, ridges, setRidges, snapshots, setSnapshots, soil, setSoil, onAddFarm, onDeleteFarm, onRenameFarm, onExport, onImport, onShowFaq, onUpdateFarm, onRestoreImport, onUndo, canUndo, saveError, uiScale, onChangeUiScale, initialFarmId, onActiveFarmChange }) {
   const cy = new Date().getFullYear();
   const [fid, setFid]       = useState(farms.some(function(f){return f.id===initialFarmId;})?initialFarmId:(farms[0]?farms[0].id:""));
   useEffect(function(){if(!farms.some(function(f){return f.id===fid;}))setFid(farms[0]?farms[0].id:"");},[farms,fid]);
@@ -2475,7 +3567,7 @@ function FarmMap({ farms, plantings, setPlantings, ridges, setRidges, snapshots,
   const [editMode,setEditMode]=useState(false);
   const [workDraft,setWorkDraft]=useState(null);
   const [historyView,setHistoryView]=useState("records");
-    useEffect(function(){setEditMode(false);setSelRid(null);setWorkDraft(null);setS1(null);setHov(null);setMapZoom(1);setToast(null);clearTimeout(toastTimer.current);},[fid,year]);
+    useEffect(function(){setShowRidgePicker(false);setShowPaths(false);setEditMode(false);setSelRid(null);setWorkDraft(null);setS1(null);setHov(null);setMapZoom(1);setToast(null);clearTimeout(toastTimer.current);},[fid,year]);
   useEffect(()=>setHistoryView("records"),[fid]);
   const [editFarm,setEditFarm]=useState(false);
   const [editBed,setEditBed]=useState(false);
@@ -2497,6 +3589,7 @@ function FarmMap({ farms, plantings, setPlantings, ridges, setRidges, snapshots,
   }
   const [sharedMonth, setSharedMonth] = useState(null);
   const [sharedDay,   setSharedDay]   = useState(null);
+  const [showPaths,setShowPaths]=useState(false);
   const [showRidgePicker, setShowRidgePicker] = useState(false);
   const [lastAddedRid, setLastAddedRid]     = useState(null); /* 新規追加畝のガイド用 */
   const [pickerVid,   setPickerVid]         = useState(null); /* 畝ピッカーで先行選択した野菜 */
@@ -2704,29 +3797,25 @@ function FarmMap({ farms, plantings, setPlantings, ridges, setRidges, snapshots,
   }
 
   /* ── ③ おまかせ一括畝引き ── */
-  function bulkCreateRidges(n, ori, lengthM, pathCm, edgeCm) {
-    var isH = ori === "H";
-    var maxPerp = isH ? farm.rows : farm.cols;
-    var maxLen  = isH ? farm.cols : farm.rows;
+  function bulkCreateRidges(n, ori, lengthM, pathCm, edgeCm, individual) {
     var rw = pickerRidgeW || 60/(farm.cellCm||100);
-    var plan = plannedRidges(farm,ori,rw,n,lengthM,pathCm,edgeCm);
-    if(plan.length!==n || plan.some(function(r){return !!ridgePlacementError(farm,r,farmRidges);})) {showToast("選んだ畝幅・長さ・通路幅では配置できません");return;}
+    var plan = individual?(readShape(farm,ori,Math.round(rw*(farm.cellCm||100)),individual)?.plan||[]):plannedRidges(farm,ori,rw,n,lengthM,pathCm,edgeCm);
+    if(Object.keys(farmRidges).length||plan.length!==n || plan.some(function(r){return !!ridgePlacementError(farm,r,farmRidges);})) return BED_TEXT.bounds;
     var newIds = [];
     var created = {};
     var count = 0;
     for (var i = 0; i < n; i++) {
       var cand = plan[i];
-      if (ridgeOnInactiveCell(Object.assign({ridgeW:rw}, cand))) continue;
+      if (!individual&&ridgeOnInactiveCell(cand)) return BED_TEXT.bounds;
       var id = 'ridge_' + Date.now() + '_' + i;
+      while(ridges[fid]?.[id]||created[id])id+="_";
       created[id] = Object.assign({}, cand, {id:id, name:(Object.keys(farmRidges).length + count + 1)+'番畝', addedFrom:year, ridgeW:rw});
       newIds.push(id);
       count++;
     }
     if (newIds.length === 0) { showToast("⚠ 畝を引ける場所がありません"); return; }
-    setRidges(function(prev){
-      var fd = Object.assign({}, prev[fid] || {}, created);
-      return Object.assign({}, prev, {[fid]: fd});
-    });
+    const error=commitRidges({...ridges,[fid]:{...ridges[fid],...created}});
+    if(error)return error;
     setShowRidgePicker(false);
     setPickerVid(null);
     showToast("✓ "+newIds.length+"本の畝を引きました", function(){
@@ -3182,7 +4271,7 @@ function FarmMap({ farms, plantings, setPlantings, ridges, setRidges, snapshots,
           {toast.extra&&<button onClick={()=>{var fn=toast.extra.fn;setToast(null);clearTimeout(toastTimer.current);fn();}}>{toast.extra.label}</button>}
         </div>}
         <div className="journal-toolbar">
-          {mainTab==="map"&&editMode?<><button className="journal-primary" onClick={openRidgePicker}>＋ 畝を作る</button><button onClick={()=>setEditFarm(true)}>畑の形・目印</button><button onClick={()=>{setEditMode(false);setS1(null);setHov(null);}}>編集を終える</button></>:<>
+          {mainTab==="map"&&editMode?<><button className="journal-primary" onClick={openRidgePicker}>＋ 畝を作る</button><button onClick={()=>setEditFarm(true)}>畑の形・目印</button>{BED_TOOLS.paths&&ridgeCount>0&&!showRidgePicker&&!editBed&&!selRid&&<button type="button" className="bt-walk" onClick={()=>setShowPaths(true)}>{BED_TEXT.walk}</button>}<button onClick={()=>{setEditMode(false);setS1(null);setHov(null);}}>編集を終える</button></>:<>
           {mainTab==="map"&&ridgeCount===0&&<button className="journal-primary" onClick={openRidgePicker}>＋ 畝を作る</button>}
           <button className={mainTab==="map"&&ridgeCount===0?"":"journal-primary"} onClick={()=>openWork(null)}>＋ 作業を記録</button>
           {mainTab==="map"&&<button onClick={()=>{closeSheet();setEditMode(true);}}>畑を編集</button>}
@@ -3198,8 +4287,10 @@ function FarmMap({ farms, plantings, setPlantings, ridges, setRidges, snapshots,
 
       {showGuide && <WelcomeGuide onClose={closeGuide} isTouchDevice={isTouchDevice}/>}
 
+      <BedToolStyle/>
+      {showPaths&&editMode&&ridgeCount>0&&<PathCheck key={fid+":"+year} farm={farm} beds={farmRidges} year={year} onBack={()=>setShowPaths(false)}/>}
       {showRidgePicker && farm && (
-        <RidgePicker
+        <RidgePicker key={fid+":"+year} recordRevision={recordRevision} eligible={!s1&&!editBed&&!editFarm&&!Object.values(ridges[fid]||{}).some(r=>r.addedFrom>year)}
           farm={farm} farmRidges={farmRidges} year={year}
           pickerOri={pickerOri} setPickerOri={setPickerOri}
           pickerA={pickerA} setPickerA={setPickerA}
@@ -4180,7 +5271,9 @@ function PrintModal({farm,year,farms,plantings,ridges,soil,snapOverride,onClose}
   const years=Array.from(new Set([year,selYear,...Object.keys(plantings[farm.id]||{}).map(Number),...(source.journal||[]).map(entry=>Number(entry.year)).filter(y=>Number.isInteger(y)&&y>=1900),...Object.keys(source.versions||{}).map(Number).filter(y=>y>=1900)])).sort((a,b)=>b-a);
   const request=useMemo(()=>({model,design,title,memo,retry}),[model,design,title,memo,retry]);
   const html=prepared?.request===request?prepared.html:"",failed=prepared?.request===request&&prepared.error;
-  useEffect(()=>{  let cancelled=false;const timer=setTimeout(async()=>{try{const html=design==="diary"?await diaryPrintDocument(model,title,memo):printDocument(model,title,memo);if(!cancelled)setPrepared({request,html});}catch(error){if(!cancelled)setPrepared({request,html:"",error:true});}},80);return()=>{cancelled=true;clearTimeout(timer);};},[request]);
+  useEffect(()=>{  let cancelled=false;const timer=setTimeout(async()=>{try{if(window.hatakeboLoadArt&&!await window.hatakeboLoadArt())throw Error('art');
+    if(cancelled)return;
+    const html=design==="diary"?await diaryPrintDocument(model,title,memo):printDocument(model,title,memo);if(!cancelled)setPrepared({request,html});}catch(error){if(!cancelled)setPrepared({request,html:"",error:true});}},80);return()=>{cancelled=true;clearTimeout(timer);};},[request]);
   useEffect(()=>{  const old=document.activeElement;dialog.current.focus();function keys(e){if(e.key==="Escape")onClose();if(e.key!=="Tab")return;const list=Array.from(dialog.current.querySelectorAll('button,input,select,textarea,summary')).filter(el=>el.getClientRects().length);const first=list[0],last=list[list.length-1];if(e.shiftKey&&(document.activeElement===first||document.activeElement===dialog.current)){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}const el=dialog.current;el.addEventListener('keydown',keys);return()=>{el.removeEventListener('keydown',keys);if(old&&old.isConnected)old.focus();};},[]);
   async function openPrint(autoPrint){
     if(!html)return;

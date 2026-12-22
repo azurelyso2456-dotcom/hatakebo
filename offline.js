@@ -24,16 +24,42 @@
       status(ready?(navigator.onLine?'ready':'offline'):'unavailable');
     }catch(e){status('unavailable');}finally{checking=false;}
   }
-  function register(){navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(function(reg){
+  let registering=false, retries=0, retryTimer;
+  function retry(){
+    if(!navigator.onLine||retries>=2||retryTimer)return;
+    retryTimer=setTimeout(()=>{retryTimer=null;register();},[3000,15000][retries++]);
+  }
+  async function register(){
+    if(registering)return;
+    registering=true;
+    // Do not fetch the three atlases again during initial installation.
+    if(!navigator.serviceWorker.controller)await window.hatakeboArtReady;
+    return navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(function(reg){
     check();
-    function watch(worker){if(!worker)return;worker.addEventListener('statechange',function(){if(worker.state==='activated'||worker.state==='redundant')check();});}
+    function watch(worker){
+      if(!worker)return;
+      worker.addEventListener('statechange',function(){
+        if(worker.state==='activated'){retries=0;check();}
+        if(worker.state==='redundant'){
+          if(reg.active)check();
+          else {status('unavailable');retry();}
+        }
+      });
+    }
     watch(reg.installing);reg.addEventListener('updatefound',function(){watch(reg.installing);});
     navigator.serviceWorker.ready.then(check);
-  }).catch(function(){status('unavailable');});}
+  }).catch(function(){status('unavailable');retry();}).finally(()=>{registering=false;});}
   if(document.readyState==='complete')register();
   else window.addEventListener('load',register,{once:true});
   navigator.serviceWorker.addEventListener('controllerchange',check);
-  window.addEventListener('online',function(){check();navigator.serviceWorker.getRegistration().then(function(r){if(r)r.update().catch(function(){});});});
+  window.addEventListener('online',async function(){
+    retries=0;
+    try{
+      const reg=await navigator.serviceWorker.getRegistration();
+      if(!reg?.active){status('preparing');await window.hatakeboLoadArt?.();await register();}
+      else{check();reg.update().catch(()=>{});}
+    }catch(_){status('unavailable');retry();}
+  });
   window.addEventListener('offline',check);
   document.addEventListener('visibilitychange',function(){if(!document.hidden)check();});
 })();

@@ -44,6 +44,54 @@
     retry.addEventListener('click', function () { location.reload(); });
     panel.append(message, retry); root.replaceChildren(panel);
   }
+  // Only these static image dictionaries use this data-only loader. The same
+  // files are kept for older installations. Never evaluate downloaded text.
+  const atlases = [
+    ['vegetables.js','HATAKEBO_VEGETABLE_ATLAS'],
+    ['landmarks.js','HATAKEBO_LANDMARK_ATLAS'],
+    ['vegetables-extra.js','HATAKEBO_EXTRA_VEGETABLES']
+  ];
+  const artPending = new Map();
+  async function fetchArt(file, key) {
+    if (location.protocol === 'file:') { await script(file); return; }
+    const url = new URL(file, location.href);
+    const response = await fetch(url, {credentials:'same-origin',priority:'low'});
+    if (!response.ok) throw Error(file);
+    const source = (await response.clone().text()).trim();
+    const marker = 'window.' + key + '=';
+    const at = source.indexOf(marker);
+    if (at < 0 || !source.endsWith(';')) throw Error(file);
+    const value = JSON.parse(source.slice(at+marker.length,-1));
+    const webp = v => typeof v === 'string' && /^data:image\/webp;base64,[A-Za-z0-9+/]+=*$/.test(v);
+    if (key === 'HATAKEBO_EXTRA_VEGETABLES' ?
+      !value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length ||
+      !Object.entries(value).every(([k,v])=>/^[a-z0-9_-]+$/i.test(k) && webp(v)) : !webp(value)) throw Error(file);
+    window[key] = value;
+    window.dispatchEvent(new Event('hatakebo-art'));
+    // A first visit may not have a worker yet. Save the exact response for
+    // the worker to verify against the release digest, even without HTTP cache.
+    if ('serviceWorker' in navigator && !navigator.serviceWorker.controller) {
+      try {
+        const cache = await caches.open('hatakebo-offline:'+new URL('./',location.href).pathname+':art');
+        await cache.put(url, response);
+      } catch (_) { /* Storage may be unavailable. The artwork still works. */ }
+    }
+  }
+  function loadArt() {
+    return Promise.all(atlases.map(([file,key])=>{
+      if (artPending.has(key)) return artPending.get(key);
+      if (window[key]) return true;
+      const task=fetchArt(file,key).then(()=>true,()=>false).finally(()=>artPending.delete(key));
+      artPending.set(key,task);
+      return task;
+    })).then(results=>results.every(Boolean));
+  }
+  window.hatakeboLoadArt = loadArt;
+  window.addEventListener('online',loadArt);
+  window.addEventListener('hatakebo-offline-status',()=>{
+    if (window.hatakeboOfflineStatus==='ready') loadArt();
+  });
+
   async function start() {
     if (started) return; started = true;
     document.documentElement.dataset.entryMode = 'app';
@@ -59,10 +107,12 @@
     window.scrollTo(0, 0);
     try {
       // Download dependencies together, execute them in insertion order.
-      await Promise.all(['vendor/react-18.3.1.min.js', 'vendor/react-dom-18.3.1.min.js',
-        'record-safety.js', 'vegetables.js', 'vegetables-extra.js', 'landmarks.js'].map(script));
-      await script('hatakebo' + (lang === 'ja' ? '' : '.' + lang) + '.runtime.js');
-      await script('offline.js').catch(function () {
+      const runtime = 'hatakebo' + (lang === 'ja' ? '' : '.' + lang) + '.runtime.js';
+      await Promise.all(['vendor/react-18.3.1.min.js','vendor/react-dom-18.3.1.min.js',
+        'record-safety.js',runtime].map(script));
+      const setup = script('offline.js');
+      window.hatakeboArtReady = loadArt();
+      await setup.catch(function () {
         window.hatakeboOfflineStatus = 'unavailable';
         window.dispatchEvent(new Event('hatakebo-offline-status'));
       });
