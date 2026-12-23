@@ -833,7 +833,7 @@ const HISTORY_LABELS = {
   "details": "記録の内容",
   "more": "残りの記録も表示",
   "less": "表示を少なくする",
-  "chartHelp": "点は記録した時期、下線付きの文字はその内容です。詳しくは下の記録を押してください。",
+  "chartHelp": "点は記録した時期を示します。詳しくは下の記録を押してください。",
   "unknown": "日付が不明な記録は、下の一覧に表示しています。",
   "save": "配置図を保存",
   "savedNotice": "配置図を保存しました。",
@@ -887,24 +887,30 @@ function HistoryStyle(){return <style>{`
   .history-intro,.history-empty{padding:16px 20px;background:#fff;border:1px solid #d0d8ce;border-radius:7px;margin:0 0 20px}.history-intro p,.history-empty p{margin:0}.history-help{font-size:16px;color:#4e6254;line-height:1.7}
   .history-intro .history-help{font-size:14px;line-height:1.7}
   .history-bed{background:white;border:1px solid #bdcbbb;border-radius:8px;padding:24px;margin-bottom:24px;min-width:0}.history-bed h2{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;font-size:22px;margin:0 0 18px;line-height:1.5}.history-bed-number{font:italic 28px Georgia,serif;color:#4e6e54}.history-bed h2 small{font:16px ${SANS};font-weight:400;color:#526653}
-  .history-calendar{margin-bottom:20px}.history-months{display:grid;grid-template-columns:repeat(var(--months),minmax(0,1fr));border-bottom:1px solid #91aa8e;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;background:#f5f7f1}.history-months span{text-align:center;padding:6px 0;border-left:1px solid #dce5d7}.history-chart-row{padding:9px 0 13px;position:relative;background:repeating-linear-gradient(to right,#e1e8dd 0,#e1e8dd 1px,transparent 1px,transparent calc(100% / var(--months)));border-bottom:1px solid #e7eddf}
-  .history-chart-row .event-label{position:relative;display:block;width:max-content;max-width:calc(100% - 16px);margin-left:var(--label-left,8px);font-size:16px;line-height:1.65;white-space:normal;overflow-wrap:anywhere;background:white;padding:0 3px;border-bottom:5px solid var(--underline);color:#294334}.history-chart-row .event-label strong{font-weight:600}.history-chart-row .event-date{font-variant-numeric:tabular-nums;white-space:nowrap}.history-chart-row .event-mark{position:absolute;left:clamp(4px,var(--point),calc(100% - 4px));bottom:11.5px;transform:translateX(-50%);height:8px;width:8px;border-radius:50%;background:#294334;border:1px solid white;box-sizing:border-box;pointer-events:none}
+  .history-calendar{margin-bottom:20px}.history-months{display:grid;grid-template-columns:repeat(var(--months),minmax(0,1fr));border-bottom:1px solid #91aa8e;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;background:#f5f7f1}.history-months span{text-align:center;padding:6px 0;border-left:1px solid #dce5d7}.history-chart-row{--mark-x:clamp(4px,var(--point),calc(100% - 4px));--label-left:max(8px,min(calc(var(--point) + 8px),calc(100% - var(--label-width) - 8px)));padding:9px 0 13px;position:relative;background:repeating-linear-gradient(to right,#e1e8dd 0,#e1e8dd 1px,transparent 1px,transparent calc(100% / var(--months)));border-bottom:1px solid #e7eddf}
+  .history-chart-row .event-label{position:relative;display:block;width:max-content;max-width:calc(100% - 16px);margin-left:var(--label-left,8px);font-size:16px;line-height:1.65;white-space:normal;overflow-wrap:anywhere;background:white;padding:0 3px 5px;color:#294334}.history-chart-row .event-label strong{font-weight:600}.history-chart-row .event-date{font-variant-numeric:tabular-nums;white-space:nowrap}
+  /* A label may shift left to fit. Its line starts only after the date dot. */
+  .history-chart-row .event-line{position:absolute;bottom:13px;height:5px;left:calc(var(--mark-x) + 4px);width:max(0px,calc(var(--label-left) + var(--label-width) - var(--mark-x) - 4px));background:var(--underline);pointer-events:none}
+  .history-chart-row .event-mark{position:absolute;left:var(--mark-x);bottom:11.5px;transform:translateX(-50%);height:8px;width:8px;border-radius:50%;background:#294334;border:1px solid white;box-sizing:border-box;pointer-events:none}
   .history-record{border-top:1px solid #d1dacc}.history-record summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:135px minmax(0,1fr) 20px;gap:12px;padding:16px 0;min-height:56px;align-items:start}.history-record summary::-webkit-details-marker{display:none}.history-record summary:after{content:'＋';color:#516c57}.history-record[open] summary:after{content:'−'}.history-record summary strong{font-weight:600}.history-record time{font-size:16px;color:#526653}.history-record .history-shared{display:block;width:fit-content;font-size:15px;background:#eef2e9;padding:2px 8px;margin-top:5px;border-radius:3px;color:#435e42}.history-record .record-snippet{display:block;font-size:16px;font-weight:400;margin-top:3px;white-space:pre-wrap}.history-record-body{padding:0 0 18px 147px}.history-record-body p{margin:0 0 14px;white-space:pre-wrap}.history-actions{display:flex;gap:10px;flex-wrap:wrap}.history-confirm{background:#fff7ef;padding:16px;border:1px solid #d5ad94;border-radius:5px;margin-top:12px}.history-confirm p{margin:0 0 12px}.history-view .history-more{display:block;margin:16px auto 0}
   .history-layout{background:#fff;border:1px solid #bdcbbb;border-radius:8px;margin-bottom:20px;padding:20px}.history-layout>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:20px;min-height:72px}.history-layout>summary::-webkit-details-marker{display:none}.history-layout>summary strong,.history-layout>summary span{display:block}.history-layout>summary .layout-link{margin-top:6px;text-decoration:underline;text-underline-offset:4px}.history-thumb{flex:0 0 100px;max-width:30%}.history-thumb svg{width:100%!important;height:auto!important;max-height:110px}.history-layout-map{max-width:620px;margin:22px auto;background:#faf8f1;padding:12px}.history-layout-map svg{width:100%!important;height:auto!important;max-height:600px}.history-layout dl{margin:16px 0}.history-layout dt{font-size:16px;color:#526653}.history-layout dd{margin:0 0 12px;white-space:pre-wrap}.history-layout-beds{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;padding:0;list-style:none;margin:16px 0}.history-layout-beds li{padding:8px 12px;background:#f2f5ed}.history-layout-beds strong{display:block}
   .history-view.is-small .history-bed{padding:16px}.history-view.is-small .history-record summary{grid-template-columns:minmax(0,1fr) 20px;gap:4px 8px}.history-view.is-small .history-record time{grid-column:1}.history-view.is-small .history-record summary>div{grid-column:1}.history-view.is-small .history-record summary:after{grid-column:2;grid-row:1 / span 2}.history-view.is-small .history-record-body{padding-left:0}.history-view.is-small .history-layout{padding:14px}.history-view.is-small .history-layout>summary{gap:12px;align-items:flex-start}.history-view.is-small .history-thumb{flex-basis:66px}.history-view.is-small .history-nav{gap:6px}.history-view.is-small .history-intro{padding:14px}.history-view.is-small .history-bed h2{gap:8px;font-size:20px}
 `}</style>;}
 function HistoryChartEvent({entry:e,start,count}){
-  const row=useRef(null),label=useRef(null),[left,setLeft]=useState(8),t=DIARY_LABELS;
+  const label=useRef(null),[labelWidth,setLabelWidth]=useState(0),t=DIARY_LABELS;
   const category=e.kind.startsWith('green')?'green':e.kind;
   const color={plant:'#b5d7ae',fertilizer:'#efd18d',green:'#efd18d',harvest:'#efb4a8',end:'#d0d0cb',note:'#bcd4e4'}[category]||'#bcd4e4';
   const point=(e.month-start+(e.day?(e.day-.5)/new Date(e.year,e.month,0).getDate():.5))/count*100;
-  // Fit real text inside the row. Never move the recorded date, shrink the font or truncate a name.
+  // Let CSS use the same date coordinate for the dot and the start of the line.
   React.useLayoutEffect(()=>{
-    function measure(){if(!row.current||!label.current)return;const width=row.current.clientWidth,textWidth=label.current.offsetWidth;setLeft(Math.max(8,Math.min(width*point/100+8,width-textWidth-8)));}
-    measure();const observer=new ResizeObserver(measure);observer.observe(row.current);observer.observe(label.current);return()=>observer.disconnect();
-  },[point,e.name,e.kind,e.month,e.day]);
-  return <div ref={row} className="history-chart-row" data-chart-entry={e.id} style={{'--point':point+'%','--label-left':left+'px','--underline':color}}>
-    <span ref={label} className="event-label"><span className="event-date">{cropDate(null,e.month,e.day)}</span>{' · '}{e.name&&<><strong>{e.name}</strong>{' · '}</>}{t.verbs[category]||t.record}</span><i className="event-mark"/>
+    const el=label.current,measure=()=>setLabelWidth(el.offsetWidth);
+    measure();
+    const observer=new ResizeObserver(measure);
+    observer.observe(el);
+    return()=>observer.disconnect();
+  },[]);
+  return <div className="history-chart-row" data-chart-entry={e.id} style={{'--point':point+'%','--label-width':labelWidth+'px','--underline':color}}>
+    <span ref={label} className="event-label"><span className="event-date">{cropDate(null,e.month,e.day)}</span>{' · '}{e.name&&<><strong>{e.name}</strong>{' · '}</>}{t.verbs[category]||t.record}</span><i className="event-line"/><i className="event-mark"/>
   </div>;
 }
 function HistoryCalendar({entries,small}){
@@ -5609,7 +5615,7 @@ const FAQ_DATA = [
         "a": [
           "作業は「記録を残す」、訂正は「訂正を保存」で確定します。畑や畝の変更も確定すると自動で保存します。入力途中の内容はまだ保存されていません。",
           "「作業を記録」を開き、画面下の「配置図を保存」を押すと、あとで配置を変えても、その図を見返せます。作業内容の入力は不要です。同じ配置図が保存済みなら、このボタンは表示されません。「これまでの記録」→「以前の畑の図」で年を選んで確認できます。通常の記録は自動保存されます。",
-          "「これまでの記録」では、年を選ぶと畝ごとの記録が表示されます。下線は記録した時期を表し、記録を押すと詳しい内容を確認できます。畑全体への施肥やメモは各畝に表示し、量は全体の合計として扱います。",
+          "「これまでの記録」では、年を選ぶと畝ごとの記録が表示されます。点は記録した時期を示します。図の下の記録を押すと、詳しい内容を確認できます。畑全体への施肥やメモは各畝に表示し、量は全体の合計として扱います。",
           "作付け・作業・畑の図は同じ端末内に保存されます。端末の故障や機種変更に備え、「バックアップを保存」で控えも残しておくと安心です。"
         ]
       },
