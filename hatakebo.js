@@ -1580,61 +1580,188 @@ function EditDialog({title,children,onClose,compactClose=false}) {
   function keys(e){if(e.key==="Escape"){e.preventDefault();e.stopPropagation();onClose();}if(e.key==="Tab"){var nodes=Array.from(ref.current.querySelectorAll('button:not([disabled]),input:not([disabled]),select,textarea,summary,[tabindex="0"]')).filter(n=>n.getClientRects().length);if(!nodes.length){e.preventDefault();return;}var first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&(document.activeElement===first||document.activeElement===ref.current)){e.preventDefault();last.focus();}else if(!e.shiftKey&&(document.activeElement===last||document.activeElement===ref.current)){e.preventDefault();first.focus();}}}
   return <div role="dialog" aria-modal="true" aria-label={title} ref={ref} tabIndex={-1} onKeyDown={keys} style={{position:"fixed",inset:0,zIndex:180,background:"#0007",display:"flex",alignItems:"center",justifyContent:"center",padding:12}} onClick={e=>e.stopPropagation()}><div className={compactClose?"land-work":undefined} style={{background:C.paper,color:C.ink,padding:20,width:"100%",maxWidth:600,maxHeight:"calc(90dvh / var(--ui-scale, 1))",overflowY:"auto",boxSizing:"border-box"}}><div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16}}><h2 style={{fontSize:22,flex:1}}>{title}</h2><button type="button" aria-label="閉じる" style={{...EDIT_STYLE,width:compactClose?48:"auto",flexShrink:0,fontSize:compactClose?24:16}} onClick={onClose}>{compactClose?<span aria-hidden="true">×</span>:"閉じる"}</button></div>{children}</div></div>;
 }
-function FieldCells({grid,change}){
+// One edge is a straight run with soil on the same side. A change of side
+// at a diagonal contact starts another run. Enclosed gaps have edges too.
+function fieldEdges(grid){
+  const h=grid.length,w=grid[0].length,edges=[];
+  for(const vertical of [false,true]){
+    const depth=vertical?w:h,along=vertical?h:w;
+    const occupied=(a,b)=>!!(vertical?grid[a]?.[b]:grid[b]?.[a]);
+    for(let b=0;b<=depth;b++){
+      let sign=0,start=0;
+      for(let a=0;a<=along;a++){
+        const next=a===along?0:Number(occupied(a,b-1))-Number(occupied(a,b));
+        if(sign===next)continue;
+        if(sign)edges.push({vertical,b,start,end:a,sign,len:a-start});
+        sign=next;start=a;
+      }
+    }
+  }
+  return edges;
+}
+function fieldLength(cm){
+  const m=cm>=100;
+  return Number((m?cm/100:cm).toFixed(m?4:2))+(m?" m":" cm");
+}
+// Trace empty cells from the margin. Gaps enclosed by soil need no label.
+function mainFieldEdges(grid,edges){
+  const rows=grid.length,cols=grid[0].length;
+  const free=new Uint8Array(rows*cols),queue=[];
+  function visit(x,y){
+    if(x<0||y<0||x>=cols||y>=rows||grid[y][x])return;
+    const i=y*cols+x;
+    if(!free[i]){free[i]=1;queue.push(i);}
+  }
+  for(let x=0;x<cols;x++){visit(x,0);visit(x,rows-1);}
+  for(let y=0;y<rows;y++){visit(0,y);visit(cols-1,y);}
+  for(const i of queue){
+    const x=i%cols,y=Math.floor(i/cols);
+    visit(x-1,y);visit(x+1,y);visit(x,y-1);visit(x,y+1);
+  }
+  const limits=[[rows,0],[cols,0]];
+  for(const {b,vertical} of edges){
+    const pair=limits[+vertical];
+    pair[0]=Math.min(pair[0],b);pair[1]=Math.max(pair[1],b);
+  }
+  const rim=e=>limits[+e.vertical].includes(e.b);
+  return edges.filter(e=>{
+    const [start,end]=limits[+!e.vertical],span=end-start;
+    if(e.len===span)return true;
+    if(e.len<2||e.len*5<span)return false;
+    const side=e.b-(e.sign<0?1:0);
+    return rim(e)||free[e.vertical?e.start*cols+side:side*cols+e.start];
+  }).sort((a,b)=>Number(rim(b))-Number(rim(a))||b.len-a.len);
+}
+// Try the free side of each run, leaving clearance at inside corners. Never paint a number
+// over a live cell, a different edge or a neighbouring label.
+function dimensionDrawing(grid,edges,pitch,cm,pad){
+  const rows=grid.length,cols=grid[0].length,w=cols*pitch,h=rows*pitch;
+  const labels=[],reserved=[];
+  const intersects=(a,b)=>a.x<b.r&&a.r>b.x&&a.y<b.d&&a.d>b.y;
+  const outside=(x,y)=>x< -pad||y< -pad||x>w+pad||y>h+pad;
+  function open(bounds){
+    if(outside(bounds.x,bounds.y)||outside(bounds.r,bounds.d))return false;
+    const box={x:bounds.x-3,y:bounds.y-3,r:bounds.r+3,d:bounds.d+3};
+    if(reserved.some(b=>intersects(box,b)))return false;
+    for(let y=Math.max(0,Math.floor(box.y/pitch));y<Math.min(rows,Math.ceil(box.d/pitch));y++)
+      for(let x=Math.max(0,Math.floor(box.x/pitch));x<Math.min(cols,Math.ceil(box.r/pitch));x++)
+        if(grid[y][x])return false;
+    return true;
+  }
+  for(const e of edges){
+    if(labels.length>=8)break;
+    const {vertical:v,b,start,end,sign,len}=e;
+    const a=start*pitch,z=end*pitch,c=b*pitch;
+    const text=fieldLength(len*cm),length=Math.ceil([...text].reduce((n,k)=>n+(k==="m"?14:k==="."||k===" "?4.5:9),0))+5;
+    const data={...e,text,a,z,c,id:[v?1:0,b,start,end,sign].join("-")};
+    const mid=(a+z)/2,shift=Math.max(0,(z-a-length)/2);
+    const adjacent=b-(sign<0?1:0);
+    const beside=i=>Number(!!(v?grid[i]?.[adjacent]:grid[adjacent]?.[i]));
+    const bias=(beside(start-1)-beside(end))*Math.max(0,Math.min(pitch*.8,(z-a)*.28,33+length/2-(z-a)/2));
+    const offsets=v?[0,bias,shift,-shift]:[bias,0,shift,-shift];
+    if(z-a<length-3&&len!==(v?rows:cols))continue;
+    for(const offset of new Set(offsets)){
+      const p=mid+offset,q=c+sign*18;
+      const x=v?q:p,y=v?p:q,halfX=v?11:length/2,halfY=v?length/2:11;
+      const box={x:x-halfX,y:y-halfY,r:x+halfX,d:y+halfY};
+      if(!open(box))continue;
+      reserved.push(box);labels.push({...data,x,y,length});break;
+    }
+  }
+  return {labels,w,h};
+}
+function FieldCells({grid,change,cm=CELL_CM}){
   const [zoom,expand]=useState(false),[active,focus]=useState(0);
-  const [width,measure]=useState(0),host=useRef(null);
+  const [width,measure]=useState(0),host=useRef(null),buttons=useRef(null);
   React.useLayoutEffect(()=>{
     const box=host.current;
     const observer=new ResizeObserver(()=>measure(box.clientWidth));
     observer.observe(box);measure(box.clientWidth);
     return ()=>observer.disconnect();
   },[]);
-  const rows=grid.length,cols=grid[0].length,n=rows*cols;
-  const fit=Math.min(40,Math.max(1,Math.floor(Math.min(width/cols,420/rows))-1));
-  const size=zoom?44:fit;
+  const rows=grid.length,cols=grid[0].length,n=rows*cols,pad=30;
+  const original=Math.floor(Math.min(width/cols,420/rows));
+  const fit=Math.min(41,Math.max(2,Math.floor(Math.min((width-2*pad)/cols,360/rows))));
+  const pitch=zoom?45:fit,size=pitch-1;
+  const zoomFirst=!zoom&&original<23&&fit<23;
+  const edges=useMemo(()=>mainFieldEdges(grid,fieldEdges(grid)),[grid]);
+  const {labels,w,h}=useMemo(()=>dimensionDrawing(grid,edges,pitch,cm,pad),[grid,edges,pitch,cm]);
+  const toXY=(e,p,q)=>e.vertical?[q,p]:[p,q];
   function key(e,i){
     const dest={ArrowUp:i-cols,ArrowDown:i+cols,ArrowLeft:i-1,ArrowRight:i+1,Home:i-i%cols,End:i-i%cols+cols-1}[e.key];
     if(dest==null)return;
     e.preventDefault();
-    if(dest>=0&&dest<n)e.currentTarget.parentNode.children[dest].focus();
+    if(dest>=0&&dest<n)buttons.current.children[dest].focus();
   }
   function toggle(i,keyPress){
-    if(!keyPress&&!zoom&&fit<22){
+    if(!keyPress&&zoomFirst){
       expand(true);
-      requestAnimationFrame(()=>host.current?.firstElementChild?.children[i]?.scrollIntoView({block:"nearest",inline:"center"}));
+      requestAnimationFrame(()=>buttons.current?.children[i]?.scrollIntoView({block:"nearest",inline:"center"}));
       return;
     }
-    change(grid.map((line,r)=>r===Math.floor(i/cols)?line.map((v,c)=>c===i%cols?!v:v):line));
+    change(grid.map((row,r)=>r===Math.floor(i/cols)?row.map((v,c)=>c===i%cols?!v:v):row));
   }
-  return <>
-    {fit<40&&<button type="button" aria-pressed={zoom} style={{...EDIT_STYLE,marginBottom:8}} onClick={()=>expand(!zoom)}>{zoom?UX.fit:UX.zoom}</button>}
-    <div className="ux-cells" ref={host} style={{overflow:"auto",maxHeight:430,width:"100%",marginBottom:14,overscrollBehavior:"contain"}}>
-      <div style={{display:"grid",gridTemplateColumns:"repeat("+cols+","+size+"px)",gap:1,margin:"auto",width:"max-content"}}>
-        {grid.flat().map((v,i)=><button type="button" key={i} tabIndex={i===Math.min(active,n-1)?0:-1} onFocus={()=>focus(i)}
-          onKeyDown={e=>key(e,i)} onClick={e=>toggle(i,e.detail===0)} aria-pressed={!!v}
-          aria-label={(Math.floor(i/cols)+1)+"段目 "+(i%cols+1)+"番目"}
-          style={{cursor:zoom||fit>=22?"pointer":"zoom-in",background:v?C.ink:C.paper2,outlineOffset:-3,
-            width:size,height:size,padding:0,minWidth:0,minHeight:0,border:"1px solid "+(v?C.ink:C.inkLine),borderRadius:0}}/>)}
+  function description(e){
+    const edge=e.vertical?(e.sign>0?UX.rightEdge:UX.leftEdge):(e.sign>0?UX.lowerEdge:UX.upperEdge);
+    const [x,y]=toXY(e,e.start,e.b-(e.sign>0?1:0));
+    return UX.edgeAt.replace("{r}",y+1).replace("{c}",x+1)+" · "+edge+" · "+e.text;
+  }
+  return <div style={{marginBottom:14}}>
+    <div style={{display:"flex",alignItems:"center",flexWrap:"wrap",gap:6,justifyContent:"space-between",marginBottom:8}}>
+      <span style={{fontSize:15,letterSpacing:0}}>{UX.unitCell}　{fieldLength(cm)}</span>
+      {(fit<41||zoom)&&<button type="button" aria-pressed={zoom} style={{...EDIT_STYLE,width:"auto",minHeight:44,padding:"6px 12px"}} onClick={()=>expand(!zoom)}>{zoom?UX.fit:UX.zoom}</button>}
+    </div>
+    <div className="ux-cells" ref={host} style={{overflow:"auto",maxHeight:430,width:"100%",overscrollBehavior:"contain"}}>
+      <div style={{position:"relative",margin:"auto",width:w+pad*2,height:h+pad*2}}>
+        <div ref={buttons} style={{position:"absolute",top:pad,left:pad,display:"grid",gridTemplateColumns:"repeat("+cols+","+size+"px)",gap:1}}>
+          {grid.flat().map((v,i)=><button type="button" key={i} tabIndex={i===Math.min(active,n-1)?0:-1} onFocus={()=>focus(i)}
+            onKeyDown={e=>key(e,i)} onClick={e=>toggle(i,e.detail===0)} aria-pressed={!!v}
+            aria-label={UX.edgeAt.replace("{r}",Math.floor(i/cols)+1).replace("{c}",i%cols+1)}
+            style={{cursor:zoomFirst?"zoom-in":"pointer",background:v?C.ink:C.paper2,outlineOffset:-3,
+              width:size,height:size,padding:0,minWidth:0,minHeight:0,border:"1px solid "+(v?C.ink:C.inkLine),borderRadius:0}}/>)}
+        </div>
+        <svg className="field-dimensions" role="img" aria-hidden={!labels.length} aria-label={UX.lengths+" · "+labels.map(description).join(" / ")}
+          width={w+pad*2} height={h+pad*2} style={{pointerEvents:"none",position:"absolute",inset:0,overflow:"hidden",letterSpacing:0}}>
+          <g transform={"translate("+pad+" "+pad+")"}>
+            {labels.map(e=>{
+              const q=e.c+e.sign*3,at=a=>"M"+toXY(e,a,q-3)+"L"+toXY(e,a,q+3);
+              return <g key={e.id} data-edge={e.id}>
+                <path d={"M"+toXY(e,e.a,q)+"L"+toXY(e,e.z,q)+at(e.a)+at(e.z)} fill="none" stroke={C.inkBorder} strokeWidth="1.25"/>
+                <g transform={"translate("+e.x+" "+e.y+") rotate("+(e.vertical?-90:0)+")"}>
+                  <rect x={-e.length/2} y="-11" width={e.length} height="22" fill={e.c===0||e.c===(e.vertical?w:h)?"none":C.paper}/>
+                  <text textAnchor="middle" y="5.5" style={{fontFamily:"Arial, sans-serif",fontSize:16,fontWeight:600,letterSpacing:0,fill:C.ink}}>{e.text}</text>
+                </g>
+              </g>;
+            })}
+          </g>
+        </svg>
       </div>
     </div>
-  </>;
+  </div>;
 }
 function areaText(grid,cm){return Number((grid.flat().filter(Boolean).length*cm*cm/10000).toFixed(4))+" m²";}
 function FarmEdit({farm,beds,onSave,onClose}) {
   const [w,setW]=useState(farm.cols*(farm.cellCm||100)/100),[h,setH]=useState(farm.rows*(farm.cellCm||100)/100),[lm,setLm]=useState(farm.landmarks||{});
   const [shape,setShape]=useState(farm.grid);
+  const cm=farm.cellCm||100;
+  const extent=(m,n)=>m>=.5&&m<=15?Math.max(1,Math.round(m*100/cm)):n;
+  const rows=extent(h,farm.rows),cols=extent(w,farm.cols);
+  const visible=useMemo(()=>makeGrid(rows,cols,(r,c)=>shape[r]?.[c]??true),[rows,cols,shape]);
+  // Retain temporarily hidden cells until the user saves a smaller plot.
+  function reshape(next){
+    setShape(old=>makeGrid(Math.max(rows,old.length),Math.max(cols,old[0].length),(r,c)=>next[r]?.[c]??old[r]?.[c]??true));
+  }
   const pending=useRef(null);
   function save(){
     if(!Number.isFinite(Number(w))||!Number.isFinite(Number(h))||w<.5||h<.5||w>15||h>15){alert("各辺は0.5〜15mで入力してください");return;}
-    var cm=farm.cellCm||100,cols=Math.round(w*100/cm),rows=Math.round(h*100/cm);
-    var grid=makeGrid(rows,cols,(r,c)=>r<farm.rows&&c<farm.cols?shape[r][c]:true);
+    const grid=visible;
     if(!grid.some(row=>row.some(Boolean))){alert("畑として使う場所を1つ以上残してください");return;}
     const placed=pending.current?.();if(!placed)return;var moved={};Object.entries(placed).forEach(([k,v])=>{var parts=k.split("-"),side=parts[0];if(["top","bot","lft","rgt"].includes(side)){var max=side==="top"||side==="bot"?cols:rows;var idx=Math.min(Number(parts[1]),max-1);while(moved[side+"-"+idx]&&idx>0)idx--;if(moved[side+"-"+idx])throw Error("目印が収まりません。先に目印を減らしてください");moved[side+"-"+idx]=v;}else moved[k]=v;});
     var next={...farm,cols,rows,grid,widthM:cols*cm/100,heightM:rows*cm/100,landmarks:moved};
     if(Object.values(beds).some(r=>ridgePlacementError(next,r,{}))){alert("畝が畑の外に出ます。先に畝の位置・長さを変更してください。");return;}
     onSave(next);
   }
-  return <EditDialog title="畑・目印を編集" onClose={onClose}><p>左上を基準に大きさを変えます。畝や作付け記録は引き継ぎます。</p><label>よこ幅（m）<input type="number" min="0.5" max="15" step="0.25" style={EDIT_STYLE} value={w} onChange={e=>setW(e.target.value)}/></label><label>たて幅（m）<input type="number" min="0.5" max="15" step="0.25" style={EDIT_STYLE} value={h} onChange={e=>setH(e.target.value)}/></label><p>寸法は登録時のマス単位に丸めます。</p><details style={{margin:"16px 0"}}><summary style={{minHeight:44,fontSize:16}}>使わない場所・畑の形を変更</summary><p>升を押すと使う／使わないを切り替えます。畝がある場所は保存時に確認します。</p><FieldCells grid={shape} change={setShape}/></details><SimpleLandmarks pending={pending} rows={farm.rows} cols={farm.cols} landmarks={lm} onChange={setLm}/><button className="journal-primary farm-save" style={{...EDIT_STYLE,background:C.ink,color:"white",borderColor:C.ink,cursor:"pointer"}} onClick={()=>{try{save();}catch(e){alert(e.message);}}}>変更を保存</button></EditDialog>;
+  return <EditDialog title="畑・目印を編集" onClose={onClose}><p>左上を基準に大きさを変えます。畝や作付け記録は引き継ぎます。</p><label>よこ幅（m）<input type="number" min="0.5" max="15" step="0.25" style={EDIT_STYLE} value={w} onChange={e=>setW(e.target.value)}/></label><label>たて幅（m）<input type="number" min="0.5" max="15" step="0.25" style={EDIT_STYLE} value={h} onChange={e=>setH(e.target.value)}/></label><p>寸法は登録時のマス単位に丸めます。</p><details style={{margin:"16px 0"}}><summary style={{minHeight:44,fontSize:16}}>使わない場所・畑の形を変更</summary><p>升を押すと使う／使わないを切り替えます。畝がある場所は保存時に確認します。</p><FieldCells grid={visible} change={reshape} cm={cm}/><p aria-live="polite" style={{textAlign:"center",margin:"8px 0"}}>{UX.cells} {visible.flat().filter(Boolean).length}　·　{areaText(visible,cm)}</p></details><SimpleLandmarks pending={pending} rows={rows} cols={cols} landmarks={lm} onChange={setLm}/><button className="journal-primary farm-save" style={{...EDIT_STYLE,background:C.ink,color:"white",borderColor:C.ink,cursor:"pointer"}} onClick={()=>{try{save();}catch(e){alert(e.message);}}}>変更を保存</button></EditDialog>;
 }
 // Show centimetre-scale values without rewriting untouched stored geometry.
 function bedMetricText(value){return String(Number(Number(value).toFixed(2)));}
@@ -2138,8 +2265,8 @@ function FarmSetup({ farms, onRegister, onComplete, onSkip }) {
               }
               return (
                 <div>
-                  <MStep label="よこ幅" value={widthM} onChange={function(v){ setWidthM(v); setGrid(makeGrid(Math.max(2,Math.round(heightM*100/CELL_CM)), Math.max(2,Math.round(v*100/CELL_CM)))); }}/>
-                  <MStep label="たて幅" value={heightM} onChange={function(v){ setHeightM(v); setGrid(makeGrid(Math.max(2,Math.round(v*100/CELL_CM)), Math.max(2,Math.round(widthM*100/CELL_CM)))); }}/>
+                  <MStep label="よこ幅" value={widthM} onChange={function(v){ setWidthM(v); setGrid(makeGrid(Math.max(2,Math.round(heightM*100/CELL_CM)), Math.max(2,Math.round(v*100/CELL_CM)),(r,c)=>grid[r]?.[c]??true)); }}/>
+                  <MStep label="たて幅" value={heightM} onChange={function(v){ setHeightM(v); setGrid(makeGrid(Math.max(2,Math.round(v*100/CELL_CM)), Math.max(2,Math.round(widthM*100/CELL_CM)),(r,c)=>grid[r]?.[c]??true)); }}/>
                 </div>
               );
             })()}
@@ -4107,6 +4234,13 @@ function ScrollableMenu({children,onClose,scale}) {
     </div>,document.body);
 }
 const UX={
+  "unitCell": "1マス",
+  "lengths": "主な辺の長さ",
+  "edgeAt": "{r}行 {c}列",
+  "rightEdge": "右辺",
+  "leftEdge": "左辺",
+  "upperEdge": "上辺",
+  "lowerEdge": "下辺",
   "backup": "バックアップを保存",
   "restore": "バックアップから戻す",
   "download": "ダウンロードを開始しました",
